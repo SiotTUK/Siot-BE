@@ -35,6 +35,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionOperations;
 
 import java.time.Clock;
 import java.time.LocalDate;
@@ -70,6 +71,8 @@ public class NotificationScheduler {
     private final EventVisibilityProperties eventVisibility;
     /** 한국 시간 (ClockConfig) */
     private final Clock clock;
+    /** 예약 작업의 단계마다 여는 트랜잭션 ({@link #runStep}) */
+    private final TransactionOperations transactions;
 
     private static final List<Integer> STAY_EXPIRY_LEAD_DAYS = List.of(120, 60, 30, 14, 7, 1);
     /** NTF-08: 외국인등록 마감 D-7, D-1 */
@@ -90,16 +93,17 @@ public class NotificationScheduler {
     static final String CHECKLIST_DEADLINE_PREFERENCE = "CHECKLIST_DEADLINE";
 
     /**
-     * 매일 오전 9시: 체류기간 만료, 외국인등록, 체류지 변경 신고, 정기 세금 납부 알림 생성 및 발송
+     * 매일 오전 9시: 체류기간 만료, 외국인등록, 체류지 변경 신고, 정기 세금 납부 알림 생성.
+     * 단계마다 따로 트랜잭션을 열고, 한 단계가 실패해도 나머지 단계는 돈다 ({@link #runStep}).
      */
     @Scheduled(cron = "0 0 9 * * *", zone = "Asia/Seoul")
     public void runDailyNotificationJob() {
         log.info("Starting daily notification scheduled job...");
-        generateStayExpiryNotifications();
-        generateStayExtensionStartNotifications();
-        generateRegistrationNotifications();
-        generateResidenceReportNotifications();
-        generateTaxNotifications();
+        runStep("stay expiry", this::generateStayExpiryNotifications);
+        runStep("stay extension start", this::generateStayExtensionStartNotifications);
+        runStep("registration", this::generateRegistrationNotifications);
+        runStep("residence report", this::generateResidenceReportNotifications);
+        runStep("tax", this::generateTaxNotifications);
         log.info("Daily notification scheduled job finished.");
     }
 
@@ -108,7 +112,21 @@ public class NotificationScheduler {
      */
     @Scheduled(cron = "0 0 * * * *", zone = "Asia/Seoul")
     public void runHourlyEventNotificationJob() {
-        generateEventNotifications();
+        runStep("event", this::generateEventNotifications);
+    }
+
+    /**
+     * 예약 작업의 한 단계를 자기 트랜잭션에서 실행한다 (#46).
+     * 같은 클래스 안의 호출은 프록시를 거치지 않아 generate* 의 @Transactional 이 적용되지 않는다. 트랜잭션이 없으면
+     * 회원 거주 정보(AppUser.residences, 지연 로딩)를 읽을 때 LazyInitializationException 이 나므로 여기서 직접 연다.
+     * 실패하면 그 단계에서 만든 알림만 되돌리고 로그를 남긴 뒤 다음 단계로 넘어간다.
+     */
+    private void runStep(String step, Runnable generator) {
+        try {
+            transactions.executeWithoutResult(status -> generator.run());
+        } catch (RuntimeException e) {
+            log.error("Notification job step '{}' failed", step, e);
+        }
     }
 
     /**

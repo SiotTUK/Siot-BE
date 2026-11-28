@@ -37,6 +37,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.support.TransactionOperations;
 
 import java.time.Clock;
 import java.time.LocalDate;
@@ -96,7 +97,8 @@ class NotificationSchedulerTest {
         notificationScheduler = new NotificationScheduler(appUserRepository, notificationRepository, preferenceRepository,
                 calendarScheduleRepository, guideTranslationRepository,
                 eventRepository, eventSubscriptionRepository, writer(clock, SIHEUNG_ONLY), notificationDispatcher,
-                guideRepository, checklistProgressRepository, memberLifeChangeRepository, SIHEUNG_ONLY, clock);
+                guideRepository, checklistProgressRepository, memberLifeChangeRepository, SIHEUNG_ONLY, clock,
+                TransactionOperations.withoutTransaction());
         lenient().when(notificationRepository.existsByUserIdAndSourceKey(anyLong(), anyString())).thenReturn(false);
         lenient().when(preferenceRepository.findByKindAndUserId(anyString(), anyLong())).thenReturn(Optional.empty());
     }
@@ -125,7 +127,7 @@ class NotificationSchedulerTest {
                                                                                       EventVisibilityProperties visibility) {
         return new com.siot.backend.notification.service.EventChangeNotificationWriter(eventSubscriptionRepository,
                 eventTranslationRepository, appUserRepository, notificationRepository, preferenceRepository, clock,
-                visibility, org.springframework.transaction.support.TransactionOperations.withoutTransaction());
+                visibility, TransactionOperations.withoutTransaction());
     }
 
     @Test
@@ -396,6 +398,20 @@ class NotificationSchedulerTest {
         verify(notificationRepository, never()).save(any());
     }
 
+    @Test
+    @DisplayName("매일 작업은 한 단계가 실패해도 다음 단계(세금 알림)를 실행한다 (#46)")
+    void dailyJob_continuesAfterFailedStep() {
+        given(memberLifeChangeRepository.findByLifeChangeCodeAndBaseDateBetween(anyString(), any(), any()))
+                .willThrow(new IllegalStateException("residence report failed"));
+        CalendarSchedule schedule = residentTax(TODAY, TODAY.plusDays(15));
+        noTaxSchedulesExcept(() -> given(calendarScheduleRepository.findImpendingSchedules(TODAY, TODAY)).willReturn(List.of(schedule)));
+        given(appUserRepository.findAll()).willReturn(List.of(user()));
+
+        notificationScheduler.runDailyNotificationJob();
+
+        assertThat(savedNotification().getSourceKey()).isEqualTo("tax:start:10:1");
+    }
+
     /** 입국 83일째(마감 D-7) 신규 입국자 */
     private AppUser registrationUser() {
         AppUser user = user();
@@ -443,7 +459,8 @@ class NotificationSchedulerTest {
         return new NotificationScheduler(appUserRepository, notificationRepository, preferenceRepository,
                 calendarScheduleRepository, guideTranslationRepository,
                 eventRepository, eventSubscriptionRepository, writer(clock, visibility), notificationDispatcher,
-                guideRepository, checklistProgressRepository, memberLifeChangeRepository, visibility, clock);
+                guideRepository, checklistProgressRepository, memberLifeChangeRepository, visibility, clock,
+                TransactionOperations.withoutTransaction());
     }
 
     private Event event(LocalDate startsOn, java.time.LocalTime startsAt) {
