@@ -39,8 +39,12 @@ public class BillDueNotifier {
     /** 한국 시간 (ClockConfig) */
     private final Clock clock;
 
-    /** 매일 오전 9시 (다른 마감 알림과 같은 시각) */
+    /**
+     * 매일 오전 9시 (다른 마감 알림과 같은 시각).
+     * {@link #generate} 를 같은 클래스 안에서 부르면 그 @Transactional 이 적용되지 않으므로 여기서 트랜잭션을 연다 (#46)
+     */
     @Scheduled(cron = "0 0 9 * * *", zone = "Asia/Seoul")
+    @Transactional
     public void run() {
         int created = generate();
         log.info("Bill due notifications created={}", created);
