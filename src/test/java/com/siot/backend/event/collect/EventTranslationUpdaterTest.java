@@ -4,6 +4,7 @@ import com.siot.backend.event.domain.Event;
 import com.siot.backend.event.domain.EventTranslation;
 import com.siot.backend.event.repository.EventRepository;
 import com.siot.backend.event.repository.EventTranslationRepository;
+import com.siot.backend.rag.ai.AiUnavailableException;
 import com.siot.backend.translation.Translator;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -65,6 +66,42 @@ class EventTranslationUpdaterTest {
         assertThat(saved.getAllValues()).allSatisfy(translation -> {
             assertThat(translation.getTitle()).hasSize(255).endsWith("…");
             assertThat(translation.getVenue()).hasSize(255);
+        });
+    }
+
+    @Test
+    void translatesThePriceInfo() {
+        Event event = Event.manual(1L);
+        event.editPriceInfo("10만 원 (수료증 발급 포함)", true);
+        when(eventRepository.findById(anyLong())).thenReturn(Optional.of(event));
+        when(translator.translateAll(any())).thenReturn(allLanguages("Event"));
+        when(translator.translateAll("10만 원 (수료증 발급 포함)"))
+                .thenReturn(allLanguages("KRW 100,000 (certificate included)"));
+
+        assertThat(updater.translate(1L)).isTrue();
+
+        ArgumentCaptor<EventTranslation> saved = ArgumentCaptor.forClass(EventTranslation.class);
+        verify(translationRepository, times(3)).save(saved.capture());
+        assertThat(saved.getAllValues()).extracting(EventTranslation::getPriceInfo)
+                .containsOnly("KRW 100,000 (certificate included)");
+    }
+
+    @Test
+    void failedPriceTranslationKeepsTheOtherTranslations() {
+        Event event = Event.manual(1L);
+        event.editPriceInfo("10만 원", true);
+        when(eventRepository.findById(anyLong())).thenReturn(Optional.of(event));
+        when(translator.translateAll(any())).thenReturn(allLanguages("Event"));
+        when(translator.translateAll("10만 원"))
+                .thenThrow(new AiUnavailableException("Translation en still contains Korean"));
+
+        assertThat(updater.translate(1L)).isTrue();
+
+        ArgumentCaptor<EventTranslation> saved = ArgumentCaptor.forClass(EventTranslation.class);
+        verify(translationRepository, times(3)).save(saved.capture());
+        assertThat(saved.getAllValues()).allSatisfy(translation -> {
+            assertThat(translation.getTitle()).isEqualTo("Event");
+            assertThat(translation.getPriceInfo()).isNull();
         });
     }
 
