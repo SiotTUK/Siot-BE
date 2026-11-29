@@ -14,11 +14,10 @@ import com.siot.backend.global.exception.BusinessException;
 import com.siot.backend.global.exception.ErrorCode;
 import com.siot.backend.member.domain.AppUser;
 import com.siot.backend.member.domain.Purpose;
-import com.siot.backend.member.domain.Residence;
-import com.siot.backend.member.domain.UserType;
 import com.siot.backend.member.repository.AppUserRepository;
 import com.siot.backend.rag.domain.GuideDocumentReference;
 import com.siot.backend.rag.repository.GuideDocumentReferenceRepository;
+import com.siot.backend.schedule.service.TaxDeadlines;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,6 +27,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /**
@@ -45,9 +45,9 @@ public class ChecklistService {
     private final MemberLifeChangeRepository memberLifeChangeRepository;
     private final AppUserRepository appUserRepository;
     private final GuideDocumentReferenceRepository guideDocumentReferenceRepository;
+    private final TaxDeadlines taxDeadlines;
 
     private static final ZoneId SEOUL_ZONE = ZoneId.of("Asia/Seoul");
-    private static final String STAY_EXTENSION_CODE = "CL-05";
     /** 기한이 지난 항목의 dDayText (COM-02). D-Day·D-n 은 언어와 상관없이 같다 */
     private static final Map<String, String> PAST_DEADLINE = Map.of(
             "ko", "기한 지남", "en", "Past due", "zh", "已逾期", "vi", "Đã quá hạn");
@@ -97,22 +97,35 @@ public class ChecklistService {
         Map<Long, GuideDocumentReference> docRefMap = guideDocumentReferenceRepository.findByGuideIdIn(guideIds).stream()
                 .collect(Collectors.toMap(GuideDocumentReference::getGuideId, ref -> ref, (r1, r2) -> r1));
 
+        // CL-10·CL-11 회차 마감일은 공통 세금 일정에서 (BE #57). 세금 항목이 보일 때만 한 번 읽는다
+        Supplier<TaxDeadlines.Table> taxes = new Supplier<>() {
+            private TaxDeadlines.Table table;
+
+            @Override
+            public TaxDeadlines.Table get() {
+                if (table == null) {
+                    table = taxDeadlines.load(today.getYear() - 1, today.getYear()); // 지난해 12월 회차까지
+                }
+                return table;
+            }
+        };
+
         List<ChecklistItemResponse> items = new ArrayList<>();
 
         for (Guide guide : allGuides) {
             if (guide.isDeleted()) continue;
 
-            // 표시 조건 평가. 보이는 이유도 같은 규칙에서 정한다 (BE #42)
-            Display display = evaluateDisplay(guide, user, lifeChanges);
+            // 표시 조건 평가. 보이는 이유도 같은 규칙에서 정한다 (BE #42). 안내 변경 알림과 같은 규칙 (BE #55)
+            ChecklistRules.Display display = ChecklistRules.display(guide, user, lifeChanges);
             if (!display.visible()) {
                 continue;
             }
             ChecklistDisplayReason reason = display.reason();
 
             // 기한 및 회차 키 계산
-            PeriodAndDeadline pd = calculatePeriodAndDeadline(guide, user, lifeChanges, today);
-            String periodKey = pd.periodKey;
-            LocalDate deadline = pd.deadline;
+            ChecklistRules.Period pd = ChecklistRules.period(guide, user, lifeChanges, today, taxes);
+            String periodKey = pd.periodKey();
+            LocalDate deadline = pd.deadline();
 
             // 진행 상태 평가 (행이 없으면 TODO 또는 OVERDUE)
             String progressKey = guide.getId() + "_" + periodKey;
@@ -196,7 +209,7 @@ public class ChecklistService {
             boolean translated = requested != null && !variants.koreanFallback();
 
             // CL-05 체류기간 연장: 마감일 = 체류 만료일 (CAL-04)
-            boolean isStayExtension = STAY_EXTENSION_CODE.equals(guide.getCode());
+            boolean isStayExtension = ChecklistRules.STAY_EXTENSION_CODE.equals(guide.getCode());
 
             boolean hasNoticeChanged = guide.getNoticeChangedAt() != null &&
                     guide.getNoticeChangedAt().isAfter(OffsetDateTime.now().minusDays(14));
@@ -284,124 +297,6 @@ public class ChecklistService {
             ChecklistProgress progress = checklistProgressRepository.findById(id).orElseThrow();
             progress.changeStatus(request.status());
         }
-    }
-
-    // --- 규칙표 표시 조건 평가 (docs/erd.md 반영) ---
-
-    /**
-     * 표시 여부와 보이는 이유 (BE #42). 이유는 표시 조건이 본 온보딩 답이고, null 이면 공통
-     * (누구에게나, 또는 처음 입국·거주 중 구분만으로 보임). 조건과 이유를 한 줄에 같이 적어 어긋나지 않게 한다.
-     */
-    record Display(boolean visible, ChecklistDisplayReason reason) {
-        static final Display HIDDEN = new Display(false, null);
-        static final Display COMMON = new Display(true, null);
-
-        static Display when(boolean condition, ChecklistDisplayReason reason) {
-            return condition ? new Display(true, reason) : HIDDEN;
-        }
-    }
-
-    private Display evaluateDisplay(Guide guide, AppUser user, Map<String, LocalDate> lifeChanges) {
-        String code = guide.getCode();
-        UserType userType = user.getUserType();
-        Set<Residence> res = user.getResidences();
-        Purpose purpose = user.effectivePurpose();
-        boolean f4 = res.contains(Residence.F4);
-
-        // 1. 체크리스트 (CL-xx)
-        if ("CL-01".equals(code)) return Display.when(userType == UserType.NEW && !f4, null);
-        if ("CL-02".equals(code)) return Display.when(userType == UserType.NEW && f4, ChecklistDisplayReason.F4);
-        if ("CL-04".equals(code)) return Display.COMMON; // 항상
-        if ("CL-05".equals(code)) return Display.when(user.getStayExpiry() != null, ChecklistDisplayReason.STAY_EXPIRY);
-        if ("CL-06".equals(code)) return Display.when(purpose == Purpose.STUDY, ChecklistDisplayReason.PURPOSE_STUDY);
-        if ("CL-07".equals(code)) return Display.when(purpose == Purpose.WORK, ChecklistDisplayReason.PURPOSE_WORK);
-        if ("CL-08".equals(code)) return Display.when(purpose == Purpose.FAMILY, ChecklistDisplayReason.PURPOSE_FAMILY);
-        if ("CL-09".equals(code)) return Display.when(purpose == Purpose.OTHER, ChecklistDisplayReason.PURPOSE_OTHER);
-        if ("CL-10".equals(code)) return Display.when(res.contains(Residence.CAR), ChecklistDisplayReason.CAR);
-        if ("CL-11".equals(code)) return Display.when(res.contains(Residence.HOUSE), ChecklistDisplayReason.HOUSE);
-        if ("CL-12".equals(code)) return Display.when(res.contains(Residence.KIDS), ChecklistDisplayReason.KIDS);
-        if ("CL-13".equals(code)) return Display.when(userType == UserType.LIVING && f4, ChecklistDisplayReason.F4);
-        if ("CL-20".equals(code) || "CL-21".equals(code) || "CL-22".equals(code)) {
-            return Display.when(userType == UserType.NEW, null);
-        }
-
-        // 2. 생활 변화 할 일 (LC-xx-n)
-        String lcCode = guide.getLifeChangeCode();
-        if (lcCode == null || !lifeChanges.containsKey(lcCode)) {
-            return Display.HIDDEN; // 등록되지 않은 생활 변화는 표시 안 함
-        }
-
-        if (ResidenceChangeReport.isReportCode(code)) {
-            // F-4 거소신고자는 거소 이전 신고(이유 F4), 그 외는 체류지 변경 신고(공통)
-            return Display.when(code.equals(ResidenceChangeReport.reportCodeFor(f4)), f4 ? ChecklistDisplayReason.F4 : null);
-        }
-        if ("LC-01-3".equals(code)) return Display.when(res.contains(Residence.CAR), ChecklistDisplayReason.CAR);
-        if ("LC-01-4".equals(code)) return Display.when(res.contains(Residence.KIDS), ChecklistDisplayReason.KIDS);
-        if ("LC-01-5".equals(code)) return Display.COMMON;
-
-        if ("LC-02-1".equals(code)) return Display.when(purpose == Purpose.WORK, ChecklistDisplayReason.PURPOSE_WORK);
-        if ("LC-02-2".equals(code)) return Display.when(purpose == Purpose.WORK, ChecklistDisplayReason.PURPOSE_WORK);
-        if ("LC-02-3".equals(code)) return Display.when(purpose == Purpose.STUDY, ChecklistDisplayReason.PURPOSE_STUDY);
-        if ("LC-02-4".equals(code)) return Display.COMMON;
-
-        return Display.COMMON; // 그 외 LC 할 일은 해당 변화 등록 시 기본 표시
-    }
-
-    // --- 기한 및 회차 키 계산 (docs/erd.md 반영) ---
-
-    private record PeriodAndDeadline(String periodKey, LocalDate deadline) {}
-
-    private PeriodAndDeadline calculatePeriodAndDeadline(Guide guide, AppUser user, Map<String, LocalDate> lifeChanges, LocalDate today) {
-        String code = guide.getCode();
-        int year = today.getYear();
-
-        // 1. 단발성 체크리스트
-        if ("CL-01".equals(code) || "CL-02".equals(code)) {
-            LocalDate deadline = user.getEntryDate() != null ? user.getEntryDate().plusDays(90) : null;
-            return new PeriodAndDeadline(ChecklistProgress.ONCE, deadline);
-        }
-
-        if (STAY_EXTENSION_CODE.equals(code)) {
-            return new PeriodAndDeadline(ChecklistProgress.ONCE, user.getStayExpiry());
-        }
-
-        // 2. 세금 정기 회차 (CL-10 자동차세, CL-11 재산세)
-        if ("CL-10".equals(code)) {
-            // 자동차세: 6월(6/16~6/30), 12월(12/16~12/31)
-            if (today.isBefore(LocalDate.of(year, 7, 1))) {
-                return new PeriodAndDeadline(year + "-06", LocalDate.of(year, 6, 30));
-            } else {
-                return new PeriodAndDeadline(year + "-12", LocalDate.of(year, 12, 31));
-            }
-        }
-
-        if ("CL-11".equals(code)) {
-            // 재산세: 7월(7/16~7/31), 9월(9/16~9/30)
-            if (today.isBefore(LocalDate.of(year, 8, 1))) {
-                return new PeriodAndDeadline(year + "-07", LocalDate.of(year, 7, 31));
-            } else {
-                return new PeriodAndDeadline(year + "-09", LocalDate.of(year, 9, 30));
-            }
-        }
-
-        // 3. 생활 변화 할 일 (period_key = base_date)
-        String lcCode = guide.getLifeChangeCode();
-        if (lcCode != null && lifeChanges.containsKey(lcCode)) {
-            LocalDate baseDate = lifeChanges.get(lcCode);
-            String periodKey = baseDate.toString();
-
-            LocalDate deadline = null;
-            if (ResidenceChangeReport.isReportCode(code)) deadline = ResidenceChangeReport.deadline(code, baseDate);
-            else if ("LC-01-3".equals(code)) deadline = baseDate.plusDays(30);
-            else if ("LC-02-2".equals(code)) deadline = baseDate.plusDays(15);
-            else if ("LC-04-1".equals(code)) deadline = baseDate.plusDays(15);
-            else if ("LC-05-1".equals(code) || "LC-06-1".equals(code)) deadline = baseDate.plusDays(90);
-            else if ("LC-08-1".equals(code)) deadline = baseDate.plusDays(15);
-
-            return new PeriodAndDeadline(periodKey, deadline);
-        }
-
-        return new PeriodAndDeadline(ChecklistProgress.ONCE, null);
     }
 
     /** @param koreanFallback 요청 언어 문구가 없어 한국어 문구를 담았는지 (COM-02) */

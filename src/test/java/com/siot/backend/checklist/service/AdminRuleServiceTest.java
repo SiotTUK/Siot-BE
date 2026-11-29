@@ -52,6 +52,9 @@ class AdminRuleServiceTest {
     private com.siot.backend.checklist.repository.GuideSourceRepository guideSourceRepository;
     @Mock
     private RuleResponseAssembler assembler;
+    /** 트랜잭션 밖(단위 테스트)이라 바로 실행된다 */
+    @Spy
+    private AfterCommitTranslations afterCommitTranslations = new AfterCommitTranslations(false);
     @Spy
     private Clock clock = Clock.fixed(Instant.parse("2026-11-20T12:00:00Z"), ZoneId.of("Asia/Seoul"));
 
@@ -96,8 +99,7 @@ class AdminRuleServiceTest {
         verify(guideRepository).saveAndFlush(any(Guide.class));
         verify(guideTranslationRepository, org.mockito.Mockito.atLeastOnce()).save(any(GuideTranslation.class));
         // RUL-13: 한국어 원문으로 en/zh/vi 번역, 카테고리명 번역
-        verify(guideTranslationGenerator).regenerate(org.mockito.ArgumentMatchers.argThat(
-                t -> "ko".equals(t.getLanguage()) && "대형 폐기물 스티커 배출 방법".equals(t.getTitle())));
+        verify(guideTranslationGenerator).regenerateLatest(100L);
         verify(ruleCategoryService).ensureTranslations("쓰레기 배출");
     }
 
@@ -129,7 +131,7 @@ class AdminRuleServiceTest {
         assertThat(res.code()).isEqualTo("RUL-01");
         verify(notificationService).createNoticeChangedNotifications(guide);
         // COM-02: 원문이 바뀌면 번역을 다시 만든다
-        verify(guideTranslationGenerator).regenerate(any(GuideTranslation.class));
+        verify(guideTranslationGenerator).regenerateLatest(50L);
     }
 
     @Test
@@ -208,5 +210,35 @@ class AdminRuleServiceTest {
 
         // then
         assertThat(guide.isDeleted()).isTrue();
+    }
+
+    @Test
+    @DisplayName("번역은 트랜잭션이 커밋된 뒤에 시작하고, 번역이 실패해도 저장은 성공한다 (BE #50)")
+    void updateRule_translatesAfterCommit_andTranslationFailureDoesNotFailSave() {
+        Guide guide = Guide.create("RUL-01", "RULE", ItemType.INFO, "쓰레기 배출", 1, null, true);
+        ReflectionTestUtils.setField(guide, "id", 50L);
+        given(guideRepository.findByCode("RUL-01")).willReturn(Optional.of(guide));
+        given(guideTranslationRepository.findByGuideIdAndLanguage(50L, "ko"))
+                .willReturn(Optional.of(GuideTranslation.create(50L, "ko")));
+        org.mockito.BDDMockito.willThrow(new RuntimeException("Gemini down"))
+                .given(guideTranslationGenerator).regenerateLatest(50L);
+        RuleUpdateRequest req = new RuleUpdateRequest(
+                null, null, null, null, null, "제목", null, "본문", null, null,
+                null, null, null, null, null, false, null, null, null, null);
+
+        org.springframework.transaction.support.TransactionSynchronizationManager.initSynchronization();
+        try {
+            RuleResponse res = adminRuleService.updateRule(99L, "RUL-01", req);
+            assertThat(res.code()).isEqualTo("RUL-01");
+            // 아직 커밋 전: 번역을 부르지 않았다
+            org.mockito.Mockito.verifyNoInteractions(guideTranslationGenerator);
+
+            // 커밋 → 번역 시작. 실패는 로그만 남긴다
+            org.springframework.transaction.support.TransactionSynchronizationManager.getSynchronizations()
+                    .forEach(org.springframework.transaction.support.TransactionSynchronization::afterCommit);
+            verify(guideTranslationGenerator).regenerateLatest(50L);
+        } finally {
+            org.springframework.transaction.support.TransactionSynchronizationManager.clearSynchronization();
+        }
     }
 }

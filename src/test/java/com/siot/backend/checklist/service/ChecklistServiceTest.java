@@ -48,9 +48,18 @@ class ChecklistServiceTest {
     private AppUserRepository appUserRepository;
     @Mock
     private GuideDocumentReferenceRepository guideDocumentReferenceRepository;
+    @Mock
+    private com.siot.backend.schedule.service.TaxDeadlines taxDeadlines;
 
     @InjectMocks
     private ChecklistService checklistService;
+
+    /** CL-10·CL-11 회차 마감일: 공통 세금 일정이 없으면 말일 (BE #57) */
+    @org.junit.jupiter.api.BeforeEach
+    void noCommonTaxSchedules() {
+        org.mockito.Mockito.lenient().when(taxDeadlines.load(anyInt(), anyInt()))
+                .thenReturn(com.siot.backend.schedule.service.TaxDeadlines.Table.empty());
+    }
 
     @Test
     @DisplayName("신규 입국자(NEW) 체크리스트 조회 및 진행률 계산 검증 (REQUIRED만 진행률에 반영)")
@@ -529,5 +538,58 @@ class ChecklistServiceTest {
                 .isInstanceOf(com.siot.backend.global.exception.BusinessException.class)
                 .extracting(e -> ((com.siot.backend.global.exception.BusinessException) e).getErrorCode())
                 .isEqualTo(com.siot.backend.global.exception.ErrorCode.UNAUTHORIZED);
+    }
+
+    @Test
+    @DisplayName("CL-05 회차 키는 체류 만료일: 완료한 뒤 연장해 만료일을 바꾸면 다시 할 일이 된다 (BE #49)")
+    void getMyChecklist_stayExtension_newExpiryIsNewPeriod() {
+        Long userId = 1L;
+        LocalDate today = LocalDate.now(java.time.ZoneId.of("Asia/Seoul"));
+        LocalDate oldExpiry = today.plusDays(20);
+        LocalDate newExpiry = today.plusYears(2);
+        Guide cl05 = guide(5L, "CL-05", "CHECKLIST", null);
+        given(guideRepository.findByKindOrderBySortOrderAsc("CHECKLIST")).willReturn(List.of(cl05));
+        given(guideRepository.findByKindOrderBySortOrderAsc("LIFE_CHANGE_TASK")).willReturn(Collections.emptyList());
+        given(guideTranslationRepository.findByGuideIdInAndLanguage(anyCollection(), eq("ko"))).willReturn(List.of());
+        given(lifeChangeRepository.findByUserId(userId)).willReturn(Collections.emptyList());
+        // 지금 만료일 회차를 완료했다
+        given(progressRepository.findByUserId(userId)).willReturn(List.of(
+                ChecklistProgress.of(userId, 5L, oldExpiry.toString(), ProgressStatus.DONE)));
+
+        AppUser user = AppUser.create("user@siot.kr", "hash");
+        user.updateOnboarding(UserType.LIVING, today.minusYears(1), Purpose.WORK, Set.of(), oldExpiry);
+        given(appUserRepository.findById(userId)).willReturn(Optional.of(user));
+
+        ChecklistItemResponse done = checklistService.getMyChecklist(userId, "ko").items().get(0);
+        assertThat(done.periodKey()).isEqualTo(oldExpiry.toString());
+        assertThat(done.status()).isEqualTo("DONE");
+
+        // 연장 후 새 만료일 저장 → 새 회차라 할 일
+        user.updateOnboarding(UserType.LIVING, today.minusYears(1), Purpose.WORK, Set.of(), newExpiry);
+
+        ChecklistItemResponse next = checklistService.getMyChecklist(userId, "ko").items().get(0);
+        assertThat(next.periodKey()).isEqualTo(newExpiry.toString());
+        assertThat(next.deadline()).isEqualTo(newExpiry);
+        assertThat(next.status()).isEqualTo("TODO");
+        assertThat(next.completed()).isFalse();
+    }
+
+    @Test
+    @DisplayName("세금 항목이 보이지 않으면 공통 세금 일정을 읽지 않는다 (BE #57)")
+    void getMyChecklist_noTaxItem_doesNotLoadTaxSchedules() {
+        Long userId = 1L;
+        AppUser user = AppUser.create("user@siot.kr", "hash");
+        user.updateOnboarding(UserType.LIVING, LocalDate.now().minusYears(1), Purpose.WORK, Set.of(), null);
+        given(appUserRepository.findById(userId)).willReturn(Optional.of(user));
+        given(guideRepository.findByKindOrderBySortOrderAsc("CHECKLIST")).willReturn(List.of(
+                guide(10L, "CL-10", "CHECKLIST", null), guide(4L, "CL-04", "CHECKLIST", null)));
+        given(guideRepository.findByKindOrderBySortOrderAsc("LIFE_CHANGE_TASK")).willReturn(Collections.emptyList());
+        given(guideTranslationRepository.findByGuideIdInAndLanguage(anyCollection(), eq("ko"))).willReturn(List.of());
+        given(lifeChangeRepository.findByUserId(userId)).willReturn(Collections.emptyList());
+        given(progressRepository.findByUserId(userId)).willReturn(List.of());
+
+        assertThat(checklistService.getMyChecklist(userId, "ko").items())
+                .extracting(ChecklistItemResponse::code).containsExactly("CL-04");
+        org.mockito.Mockito.verifyNoInteractions(taxDeadlines);
     }
 }

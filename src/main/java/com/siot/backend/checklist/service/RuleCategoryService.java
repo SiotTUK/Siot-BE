@@ -13,10 +13,15 @@ import com.siot.backend.global.common.SupportedLanguages;
 import com.siot.backend.global.exception.BusinessException;
 import com.siot.backend.global.exception.ErrorCode;
 import com.siot.backend.translation.Translator;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionOperations;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
 import java.time.OffsetDateTime;
@@ -32,7 +37,6 @@ import java.util.stream.Collectors;
  */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class RuleCategoryService {
 
@@ -43,6 +47,36 @@ public class RuleCategoryService {
     private final Translator translator;
     private final RuleCategoryRepository categoryRepository;
     private final Clock clock;
+    /** 카테고리명 번역 저장마다 여는 새 트랜잭션 (Gemini 호출은 그 밖에서, BE #50) */
+    private final TransactionOperations newTransaction;
+    private final AfterCommitTranslations afterCommit;
+
+    @Autowired
+    public RuleCategoryService(GuideRepository guideRepository, RuleCategoryTranslationRepository translationRepository,
+                               Translator translator, RuleCategoryRepository categoryRepository, Clock clock,
+                               PlatformTransactionManager transactionManager, AfterCommitTranslations afterCommit) {
+        this.guideRepository = guideRepository;
+        this.translationRepository = translationRepository;
+        this.translator = translator;
+        this.categoryRepository = categoryRepository;
+        this.clock = clock;
+        TransactionTemplate template = new TransactionTemplate(transactionManager);
+        template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.newTransaction = template;
+        this.afterCommit = afterCommit;
+    }
+
+    /** 단위 테스트: 트랜잭션 없이, 번역 작업은 바로 실행 */
+    RuleCategoryService(GuideRepository guideRepository, RuleCategoryTranslationRepository translationRepository,
+                        Translator translator, RuleCategoryRepository categoryRepository, Clock clock) {
+        this.guideRepository = guideRepository;
+        this.translationRepository = translationRepository;
+        this.translator = translator;
+        this.categoryRepository = categoryRepository;
+        this.clock = clock;
+        this.newTransaction = TransactionOperations.withoutTransaction();
+        this.afterCommit = new AfterCommitTranslations(false);
+    }
 
     /** 사용자: 카테고리 목록과 요청 언어의 이름. #14 피그마 M06 순서(rule_category.sort_order), 그다음 이름순 */
     public List<RuleCategoryResponse> getCategories(String language) {
@@ -95,16 +129,16 @@ public class RuleCategoryService {
                 .orElse(category);
     }
 
-    /** 생활수칙을 저장할 때: 이 카테고리에 없는 언어의 이름을 자동 번역으로 채운다 (실패하면 다음 저장 때 다시) */
-    @Transactional
+    /**
+     * 생활수칙을 저장한 뒤: 이 카테고리에 없는 언어의 이름을 자동 번역으로 채운다 (실패하면 다음 저장 때 다시).
+     * 트랜잭션 밖에서 부른다 (BE #50, {@link AfterCommitTranslations}). Gemini 호출은 트랜잭션 없이 하고, 저장만 짧은 새 트랜잭션이다.
+     */
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void ensureTranslations(String category) {
         if (category == null || category.isBlank()) {
             return;
         }
-        Set<String> existing = translationRepository.findByCategory(category).stream()
-                .map(RuleCategoryTranslation::getLanguage)
-                .collect(Collectors.toSet());
-        if (existing.containsAll(Translator.TARGET_LANGUAGES)) {
+        if (existingLanguages(category).containsAll(Translator.TARGET_LANGUAGES)) {
             return;
         }
         Map<String, String> translated;
@@ -114,12 +148,22 @@ public class RuleCategoryService {
             log.warn("Rule category translation failed for '{}': {}", category, e.getMessage());
             return;
         }
-        for (String lang : Translator.TARGET_LANGUAGES) {
-            String name = translated.get(lang);
-            if (!existing.contains(lang) && name != null && !name.isBlank()) {
-                translationRepository.save(RuleCategoryTranslation.of(category, lang, truncate(name.strip())));
+        newTransaction.executeWithoutResult(status -> {
+            // 번역하는 동안 관리자가 직접 넣은 이름은 덮어쓰지 않는다
+            Set<String> existing = existingLanguages(category);
+            for (String lang : Translator.TARGET_LANGUAGES) {
+                String name = translated.get(lang);
+                if (!existing.contains(lang) && name != null && !name.isBlank()) {
+                    translationRepository.save(RuleCategoryTranslation.of(category, lang, truncate(name.strip())));
+                }
             }
-        }
+        });
+    }
+
+    private Set<String> existingLanguages(String category) {
+        return translationRepository.findByCategory(category).stream()
+                .map(RuleCategoryTranslation::getLanguage)
+                .collect(Collectors.toSet());
     }
 
     /** 관리자: 카테고리별 생활수칙 수와 언어별 이름 */
@@ -177,7 +221,8 @@ public class RuleCategoryService {
                 categoryRepository.save(RuleCategory.of(target, old.getCategoryKey(), old.getSortOrder()));
             }
         });
-        ensureTranslations(target);
+        // 새 이름의 번역은 커밋 뒤에 만든다 (BE #50). 그동안 응답·화면은 한국어 이름
+        afterCommit.run("rule category " + target, () -> ensureTranslations(target));
         log.info("Rule category renamed: '{}' -> '{}' ({} rules)", category, target, rules.size());
         return adminResponse(target);
     }

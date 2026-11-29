@@ -37,5 +37,27 @@ public interface NotificationRepository extends JpaRepository<Notification, Long
             Pageable pageable
     );
 
+    /**
+     * NTF-05 (BE #51): 보내기 전에 PENDING → SENDING 으로 바꾼다. 다른 곳에서 먼저 바꿨으면 0
+     */
+    @org.springframework.data.jpa.repository.Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("""
+            UPDATE Notification n
+            SET n.emailStatus = com.siot.backend.notification.domain.EmailDeliveryStatus.SENDING, n.lockedAt = :now
+            WHERE n.id = :id AND n.emailStatus = com.siot.backend.notification.domain.EmailDeliveryStatus.PENDING""")
+    int claimEmail(@Param("id") Long id, @Param("now") OffsetDateTime now);
+
+    /**
+     * NTF-05 (BE #51): lockedBefore 전부터 SENDING 인 메일을 FAILED 로. 보냈는지 알 수 없으므로 다시 보내지 않는다
+     */
+    @org.springframework.data.jpa.repository.Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("""
+            UPDATE Notification n
+            SET n.emailStatus = com.siot.backend.notification.domain.EmailDeliveryStatus.FAILED,
+                n.emailAttempts = n.emailAttempts + 1, n.emailLastError = :error
+            WHERE n.emailStatus = com.siot.backend.notification.domain.EmailDeliveryStatus.SENDING
+              AND n.lockedAt < :lockedBefore""")
+    int failStuckEmails(@Param("lockedBefore") OffsetDateTime lockedBefore, @Param("error") String error);
+
     void deleteByUserId(Long userId);
 }

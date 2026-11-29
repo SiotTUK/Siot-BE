@@ -51,7 +51,7 @@ public record ChecklistItemResponse(
         String status,
         @Schema(description = "완료 여부 (status == DONE)")
         boolean completed,
-        @Schema(description = "회차 키 (1회: '', 세금: YYYY-MM, 생활변화: YYYY-MM-DD)")
+        @Schema(description = "회차 키 (1회: '', 세금: YYYY-MM, 생활변화: YYYY-MM-DD, CL-05 체류기간 연장: 체류 만료일 YYYY-MM-DD)")
         String periodKey,
         @Schema(description = "NTF-07 실제 안내 내용 변경 시각")
         OffsetDateTime noticeChangedAt,

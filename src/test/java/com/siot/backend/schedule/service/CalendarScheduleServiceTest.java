@@ -316,4 +316,30 @@ class CalendarScheduleServiceTest {
         assertThat(calendarScheduleService.getYearlySchedules(null, 2027, "ja"))
                 .singleElement().satisfies(r -> assertThat(r.title()).isEqualTo("자동차세 납부"));
     }
+
+    @Test
+    @DisplayName("개인 재산세 일정 마감은 공통 일정과 같다: 2029-09-30 이 일요일이면 10/1, 공통 일정이 없으면 말일 (BE #57)")
+    void personalTaxDeadlineFollowsCommonSchedule() {
+        Long userId = 1L;
+        AppUser user = AppUser.create("test@siot.kr", "hash");
+        user.updateOnboarding(UserType.LIVING, LocalDate.of(2025, 1, 1), Purpose.WORK, Set.of(Residence.HOUSE), null);
+        given(appUserRepository.findById(userId)).willReturn(Optional.of(user));
+        CalendarSchedule september = CalendarSchedule.create(null, "TAX_PROPERTY", LocalDate.of(2029, 9, 16),
+                LocalDate.of(2029, 10, 1), null, null, true, null);
+        org.springframework.test.util.ReflectionTestUtils.setField(september, "id", 7L);
+        given(calendarScheduleRepository.findActiveOverlapping(LocalDate.of(2029, 9, 1), LocalDate.of(2029, 9, 30)))
+                .willReturn(List.of(september));
+        given(calendarScheduleRepository.findActiveOverlapping(LocalDate.of(2029, 7, 1), LocalDate.of(2029, 7, 31)))
+                .willReturn(List.of());
+
+        ScheduleResponse personalSeptember = calendarScheduleService.getMonthlySchedules(userId, 2029, 9, "ko").stream()
+                .filter(ScheduleResponse::personal).findFirst().orElseThrow();
+        assertThat(personalSeptember.kind()).isEqualTo("TAX_PROPERTY");
+        assertThat(personalSeptember.endsOn()).isEqualTo(LocalDate.of(2029, 10, 1));
+        assertThat(personalSeptember.taxScheduleId()).isEqualTo(7L);
+
+        ScheduleResponse personalJuly = calendarScheduleService.getMonthlySchedules(userId, 2029, 7, "ko").stream()
+                .filter(ScheduleResponse::personal).findFirst().orElseThrow();
+        assertThat(personalJuly.endsOn()).isEqualTo(LocalDate.of(2029, 7, 31));
+    }
 }

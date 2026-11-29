@@ -127,9 +127,9 @@ public class Notification {
         this.readAt = OffsetDateTime.now();
     }
 
-    public void markDelivered() {
+    public void markDelivered(OffsetDateTime now) {
         this.status = "SENT";
-        this.deliveredAt = OffsetDateTime.now();
+        this.deliveredAt = now;
     }
 
     public void recordDeliveryFailure(String error) {
@@ -138,9 +138,9 @@ public class Notification {
         this.status = "FAILED";
     }
 
-    public void recordEmailSuccess() {
+    public void recordEmailSuccess(OffsetDateTime sentAt) {
         this.emailStatus = EmailDeliveryStatus.SENT;
-        this.emailSentAt = OffsetDateTime.now();
+        this.emailSentAt = sentAt;
     }
 
     /** 회원이 이 종류의 이메일 수신을 꺼서 보내지 않았다 */

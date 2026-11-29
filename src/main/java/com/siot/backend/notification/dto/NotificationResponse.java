@@ -45,7 +45,7 @@ public record NotificationResponse(
         OffsetDateTime readAt,
         @Schema(description = "읽음 여부")
         boolean read,
-        @Schema(description = "이메일 발송 상태 (null이면 이메일 대상 아님)")
+        @Schema(description = "이메일 발송 상태 PENDING / SENDING(보내는 중) / SENT / FAILED / SKIPPED (null이면 이메일 대상 아님)")
         EmailDeliveryStatus emailStatus,
         @Schema(description = "생성 시각")
         OffsetDateTime createdAt

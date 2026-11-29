@@ -25,6 +25,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
+import java.time.YearMonth;
 import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -190,6 +191,15 @@ public class CalendarScheduleService {
                     .orElse(null);
         }
 
+        /**
+         * 그달 회차의 마감일. 체크리스트(CL-10·CL-11)와 같은 규칙 ({@link TaxDeadlines.Table#dueDate}, BE #57)
+         *
+         * @param monthStart 그달 1일
+         */
+        LocalDate dueDate(String kind, LocalDate monthStart) {
+            return new TaxDeadlines.Table(schedules, guideCodes).dueDate(kind, YearMonth.from(monthStart));
+        }
+
         private static boolean covers(CalendarSchedule cs, LocalDate date) {
             return !cs.getStartsOn().isAfter(date) && !due(cs).isBefore(date);
         }
@@ -259,11 +269,12 @@ public class CalendarScheduleService {
 
         int month = start.getMonthValue();
         // 개인 세금 일정은 scheduleId 가 없으므로, 세금 상세는 그 달의 같은 종류 공통 일정(taxScheduleId)으로 연다 (BE #29)
+        // 마감일은 공통 세금 일정과 같다: 말일이 쉬는 날이면 다음 영업일, 공통 일정이 없으면 말일 (BE #57)
         if ((month == 6 || month == 12) && user.getResidences().contains(Residence.CAR)) {
             LocalDate taxStart = start.withDayOfMonth(16);
             result.add(new ScheduleResponse(
                     null, null, TaxKind.CAR, messages.carTaxTitle().formatted(month == 6 ? 1 : 2),
-                    taxStart, end, messages.carTaxDescription(), "https://www.wetax.go.kr", true
+                    taxStart, taxes.dueDate(TaxKind.CAR, start), messages.carTaxDescription(), "https://www.wetax.go.kr", true
             ).withTaxScheduleId(taxes.find(TaxKind.CAR, start, end, taxStart)));
         }
 
@@ -271,7 +282,7 @@ public class CalendarScheduleService {
             LocalDate taxStart = start.withDayOfMonth(16);
             result.add(new ScheduleResponse(
                     null, null, TaxKind.PROPERTY, messages.propertyTaxTitle().formatted(month == 7 ? 1 : 2),
-                    taxStart, end, messages.propertyTaxDescription(), "https://www.wetax.go.kr", true
+                    taxStart, taxes.dueDate(TaxKind.PROPERTY, start), messages.propertyTaxDescription(), "https://www.wetax.go.kr", true
             ).withTaxScheduleId(taxes.find(TaxKind.PROPERTY, start, end, taxStart)));
         }
     }

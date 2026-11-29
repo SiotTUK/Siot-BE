@@ -33,6 +33,7 @@ public class AdminRuleService {
     private final NotificationService notificationService;
     private final GuideTranslationGenerator guideTranslationGenerator;
     private final RuleCategoryService ruleCategoryService;
+    private final AfterCommitTranslations afterCommitTranslations;
     private final RuleResponseAssembler assembler;
     private final com.siot.backend.checklist.repository.GuideSourceRepository guideSourceRepository;
     private final Clock clock;
@@ -82,9 +83,8 @@ public class AdminRuleService {
         guideTranslationRepository.save(ko);
         replaceSources(guide.getId(), request.sources());
 
-        // RUL-13: 자동 번역 실행 (en, zh, vi) - 본문과 카테고리명
-        guideTranslationGenerator.regenerate(ko);
-        ruleCategoryService.ensureTranslations(guide.getCategory());
+        // RUL-13: 자동 번역 (en, zh, vi) - 본문과 카테고리명. 커밋한 뒤 트랜잭션 밖에서 만든다 (BE #50)
+        translateAfterCommit(guide.getId(), guide.getCategory());
 
         return toRuleResponse(guide, ko);
     }
@@ -130,9 +130,9 @@ public class AdminRuleService {
             replaceSources(guide.getId(), request.sources());
         }
 
-        // RUL-13, COM-02: 원문이 바뀌었으므로 번역을 다시 만든다 (사람이 확인한 번역은 그대로). 새 카테고리면 카테고리명도 번역한다
-        guideTranslationGenerator.regenerate(ko);
-        ruleCategoryService.ensureTranslations(guide.getCategory());
+        // RUL-13, COM-02: 원문이 바뀌었으므로 번역을 다시 만든다 (사람이 확인한 번역은 그대로). 새 카테고리면 카테고리명도 번역한다.
+        // 커밋한 뒤 트랜잭션 밖에서 만든다 (BE #50). 응답은 번역을 기다리지 않는다
+        translateAfterCommit(guide.getId(), guide.getCategory());
 
         // NTF-07: 실제 중요 안내 내용 변경 시 변경 알림 발송
         if (Boolean.TRUE.equals(request.noticeChanged())) {
@@ -140,6 +140,14 @@ public class AdminRuleService {
         }
 
         return toRuleResponse(guide, ko);
+    }
+
+    /** 생활수칙 번역(en, zh, vi)과 카테고리명 번역을 커밋 뒤에 만든다 (BE #50) */
+    private void translateAfterCommit(Long guideId, String category) {
+        afterCommitTranslations.run("guide " + guideId, () -> {
+            guideTranslationGenerator.regenerateLatest(guideId);
+            ruleCategoryService.ensureTranslations(category);
+        });
     }
 
     /**

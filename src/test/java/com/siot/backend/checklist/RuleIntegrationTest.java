@@ -37,7 +37,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /**
  * 생활수칙 CRUD (RUL-09~13, ADM-06) API 통합 테스트: 관리자 등록·목록·수정·삭제, 사용자 조회, 입력 검사, 코드 중복.
  */
-@SpringBootTest
+@SpringBootTest(properties = "siot.translation.async=false") // 저장 응답 직후 번역을 확인한다 (BE #50)
 @AutoConfigureMockMvc
 @Import(TestcontainersConfiguration.class)
 class RuleIntegrationTest {

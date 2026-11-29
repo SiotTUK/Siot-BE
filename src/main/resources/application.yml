@@ -143,6 +143,8 @@ siot:
       address-prefix: 경기도 시흥시
   # 번역 (TranslationProperties). 고지서 사진 번역(RUL-07)은 사진을 저장하지 않는다
   translation:
+    # 관리자 문구 저장 뒤 자동 번역(RUL-13)을 커밋 뒤 별도 스레드에서 한다 (BE #50). false 면 커밋 직후 요청 스레드에서 (테스트용)
+    async: ${TRANSLATION_ASYNC:true}
     # 고지서 사진(RUL-07) 전용 모델. 비어 있으면 siot.gemini.chat-model 을 쓴다
     bill-model: ${GEMINI_BILL_MODEL:}
     # 사진 읽기 1회 호출 제한 시간. 사진은 글보다 오래 걸린다 (라이브 확인 9~31초). 넘으면 503 AI_UNAVAILABLE
