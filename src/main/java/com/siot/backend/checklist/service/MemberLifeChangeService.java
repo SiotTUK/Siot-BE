@@ -49,13 +49,12 @@ public class MemberLifeChangeService {
         }
         MemberLifeChangeId id = new MemberLifeChangeId(userId, request.lifeChangeCode());
 
-        MemberLifeChange lifeChange = memberLifeChangeRepository.findById(id)
-                .orElseGet(() -> MemberLifeChange.of(userId, request.lifeChangeCode(), request.baseDate()));
-
+        // 없으면 넣고(동시 요청이어도 충돌 없이) 조회해 기준일을 바꾼다 (BE #54)
+        memberLifeChangeRepository.insertIfAbsent(userId, request.lifeChangeCode(), request.baseDate());
+        MemberLifeChange lifeChange = memberLifeChangeRepository.findById(id).orElseThrow();
         lifeChange.changeBaseDate(request.baseDate());
-        MemberLifeChange saved = memberLifeChangeRepository.save(lifeChange);
 
-        return LifeChangeResponse.from(saved);
+        return LifeChangeResponse.from(lifeChange);
     }
 
     @Transactional

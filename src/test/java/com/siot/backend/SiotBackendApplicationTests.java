@@ -126,7 +126,9 @@ class SiotBackendApplicationTests {
             mockMvc.perform(get("/v3/api-docs"))
                     .andExpect(jsonPath("$.paths['" + path + "'].get.parameters[?(@.name == 'pageable')]").isEmpty())
                     .andExpect(jsonPath("$.paths['" + path + "'].get.parameters[?(@.name == 'page')]").isNotEmpty())
-                    .andExpect(jsonPath("$.paths['" + path + "'].get.parameters[?(@.name == 'size')]").isNotEmpty());
+                    .andExpect(jsonPath("$.paths['" + path + "'].get.parameters[?(@.name == 'size')]").isNotEmpty())
+                    // 정렬은 쿼리가 정하고 받지 않는다 (없는 정렬 필드가 500 이 되지 않게, BE #53)
+                    .andExpect(jsonPath("$.paths['" + path + "'].get.parameters[?(@.name == 'sort')]").isEmpty());
         }
         mockMvc.perform(get("/v3/api-docs"))
                 .andExpect(jsonPath("$.components.schemas.UnreadCountResponse.properties.unreadCount").exists())

@@ -54,12 +54,10 @@ public class EventSubscriptionService {
             throw new BusinessException(ErrorCode.INVALID_INPUT, "이미 끝난 행사는 알림을 신청할 수 없습니다.");
         }
 
-        EventSubscription subscription = subscriptionRepository.findByUserIdAndEventId(userId, eventId)
-                .map(existing -> {
-                    existing.enable();
-                    return existing;
-                })
-                .orElseGet(() -> subscriptionRepository.save(EventSubscription.of(userId, eventId, true)));
+        // 없으면 넣고(동시 요청이어도 충돌 없이) 조회해 켠다 (BE #54)
+        subscriptionRepository.insertIfAbsent(userId, eventId);
+        EventSubscription subscription = subscriptionRepository.findByUserIdAndEventId(userId, eventId).orElseThrow();
+        subscription.enable();
         subscription.changeLeadDays(leadDays);
         // 신청할 때 본 일정이 기준이다. 이후 바뀌면 변경 알림을 보낸다 (NTF-02)
         subscription.recordSchedule(event.scheduleSnapshot());

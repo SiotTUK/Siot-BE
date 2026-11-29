@@ -2,6 +2,7 @@ package com.siot.backend.report.controller;
 
 import com.siot.backend.auth.security.MemberPrincipal;
 import com.siot.backend.global.common.ApiResponse;
+import com.siot.backend.global.common.PageRequests;
 import com.siot.backend.global.common.PageResponse;
 import com.siot.backend.global.config.openapi.ApiErrorCodes;
 import com.siot.backend.global.exception.ErrorCode;
@@ -9,13 +10,10 @@ import com.siot.backend.report.dto.ContentReportAdminUpdateRequest;
 import com.siot.backend.report.dto.ContentReportResponse;
 import com.siot.backend.report.service.ContentReportService;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
-import org.springdoc.core.annotations.ParameterObject;
-import org.springframework.data.domain.Pageable;
-import org.springframework.data.domain.Sort;
-import org.springframework.data.web.PageableDefault;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
@@ -33,9 +31,10 @@ public class AdminReportController {
     @GetMapping
     public ResponseEntity<ApiResponse<PageResponse<ContentReportResponse>>> getReports(
             @RequestParam(required = false) String status,
-            @ParameterObject @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable
+            @Parameter(description = "페이지 (0부터)") @RequestParam(defaultValue = "0") int page,
+            @Parameter(description = "페이지 크기 (최대 100)") @RequestParam(defaultValue = "20") int size
     ) {
-        return ResponseEntity.ok(ApiResponse.of(contentReportService.getReports(status, pageable)));
+        return ResponseEntity.ok(ApiResponse.of(contentReportService.getReports(status, PageRequests.of(page, size))));
     }
 
     @Operation(summary = "관리자 오류 신고 단건 조회")

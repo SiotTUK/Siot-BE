@@ -9,6 +9,7 @@ import com.siot.backend.checklist.repository.GuideRepository;
 import com.siot.backend.checklist.repository.GuideTranslationRepository;
 import com.siot.backend.checklist.repository.GuideVariantTranslationRepository;
 import com.siot.backend.checklist.repository.MemberLifeChangeRepository;
+import com.siot.backend.global.common.SupportedLanguages;
 import com.siot.backend.global.exception.BusinessException;
 import com.siot.backend.global.exception.ErrorCode;
 import com.siot.backend.member.domain.AppUser;
@@ -47,6 +48,9 @@ public class ChecklistService {
 
     private static final ZoneId SEOUL_ZONE = ZoneId.of("Asia/Seoul");
     private static final String STAY_EXTENSION_CODE = "CL-05";
+    /** 기한이 지난 항목의 dDayText (COM-02). D-Day·D-n 은 언어와 상관없이 같다 */
+    private static final Map<String, String> PAST_DEADLINE = Map.of(
+            "ko", "기한 지남", "en", "Past due", "zh", "已逾期", "vi", "Đã quá hạn");
 
     /**
      * 회원의 온보딩 답과 생활 변화를 바탕으로 맞춤 체크리스트 및 진행률 계산
@@ -134,7 +138,7 @@ public class ChecklistService {
             if (deadline != null) {
                 dDay = ChronoUnit.DAYS.between(today, deadline);
                 if (status.equals("OVERDUE") || dDay < 0) {
-                    dDayText = "기한 지남";
+                    dDayText = PAST_DEADLINE.get(SupportedLanguages.orDefault(targetLang)); // 요청 언어 (BE #56)
                 } else if (dDay == 0) {
                     dDayText = "D-Day";
                 } else {
@@ -147,11 +151,18 @@ public class ChecklistService {
             ChecklistWarning warningKind = null;
             String code = guide.getCode();
 
+            // 완료·해당 없음 항목은 할 일이 아니므로 경고하지 않는다 (BE #47)
+            boolean open = progress == null;
+
             if ("OVERDUE".equals(status)) {
                 warningKind = ChecklistWarning.OVERDUE;
+            } else if (!open) {
+                warningKind = null;
             } else if ("CL-01".equals(code) || "CL-02".equals(code)) {
                 if (dDay != null && dDay <= 30) {
-                    warningKind = ChecklistWarning.REGISTRATION_DUE;
+                    warningKind = "CL-02".equals(code)
+                            ? ChecklistWarning.DOMESTIC_RESIDENCE_DUE
+                            : ChecklistWarning.REGISTRATION_DUE;
                 }
             } else if ("LC-01-1".equals(code)) {
                 if (dDay != null && dDay <= 7) {
@@ -268,10 +279,10 @@ public class ChecklistService {
             // 선택 해제 시 기록 삭제 -> TODO 로 복귀
             checklistProgressRepository.findById(id).ifPresent(checklistProgressRepository::delete);
         } else {
-            ChecklistProgress progress = checklistProgressRepository.findById(id)
-                    .orElseGet(() -> ChecklistProgress.of(userId, guide.getId(), periodKey, request.status()));
+            // 없으면 넣고(동시 요청이어도 충돌 없이) 조회해 상태를 바꾼다 (BE #54)
+            checklistProgressRepository.insertIfAbsent(userId, guide.getId(), periodKey, request.status().name());
+            ChecklistProgress progress = checklistProgressRepository.findById(id).orElseThrow();
             progress.changeStatus(request.status());
-            checklistProgressRepository.save(progress);
         }
     }
 

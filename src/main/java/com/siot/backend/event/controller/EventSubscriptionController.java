@@ -5,14 +5,12 @@ import com.siot.backend.event.dto.EventSubscriptionResponse;
 import com.siot.backend.event.dto.EventSubscriptionStatusResponse;
 import com.siot.backend.event.service.EventSubscriptionService;
 import com.siot.backend.global.common.ApiResponse;
+import com.siot.backend.global.common.PageRequests;
 import com.siot.backend.global.common.PageResponse;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
-import org.springdoc.core.annotations.ParameterObject;
-import org.springframework.data.domain.Pageable;
-import org.springframework.data.domain.Sort;
-import org.springframework.data.web.PageableDefault;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
@@ -62,8 +60,9 @@ public class EventSubscriptionController {
     @GetMapping("/api/members/me/event-subscriptions")
     public ResponseEntity<ApiResponse<PageResponse<EventSubscriptionResponse>>> getMySubscriptions(
             @AuthenticationPrincipal MemberPrincipal principal,
-            @ParameterObject @PageableDefault(size = 20, sort = "updatedAt", direction = Sort.Direction.DESC) Pageable pageable
+            @Parameter(description = "페이지 (0부터)") @RequestParam(defaultValue = "0") int page,
+            @Parameter(description = "페이지 크기 (최대 100)") @RequestParam(defaultValue = "20") int size
     ) {
-        return ResponseEntity.ok(ApiResponse.of(subscriptionService.getMySubscriptions(principal.getId(), pageable)));
+        return ResponseEntity.ok(ApiResponse.of(subscriptionService.getMySubscriptions(principal.getId(), PageRequests.of(page, size))));
     }
 }

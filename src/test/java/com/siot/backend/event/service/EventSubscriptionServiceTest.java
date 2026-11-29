@@ -69,20 +69,20 @@ class EventSubscriptionServiceTest {
         event.editStartsOn(java.time.LocalDate.of(2099, 5, 1), false);
         event.editRegionCode("SIHEUNG", false);
         given(eventRepository.findById(eventId)).willReturn(Optional.of(event));
+        // 없으면 넣고(BE #54) 조회한 행을 켠다. 꺼 둔 예전 신청이어도 같다
+        EventSubscription row = EventSubscription.of(userId, eventId, false);
         given(subscriptionRepository.findByUserIdAndEventId(userId, eventId))
-                .willReturn(Optional.empty());
-        given(subscriptionRepository.save(any(EventSubscription.class)))
-                .willAnswer(inv -> inv.getArgument(0));
+                .willReturn(Optional.of(row));
 
         // when
         EventSubscriptionResponse res = subscriptionService.subscribe(userId, eventId);
 
         // then
+        verify(subscriptionRepository).insertIfAbsent(userId, eventId);
         assertThat(res.eventId()).isEqualTo(eventId);
         assertThat(res.enabled()).isTrue();
         // 신청할 때 본 일정을 기준으로 기록한다 (NTF-02 일정 변경 알림)
-        verify(subscriptionRepository).save(org.mockito.ArgumentMatchers.<EventSubscription>argThat(
-                s -> "2099-05-01|||".equals(s.getScheduleSnapshot())));
+        assertThat(row.getScheduleSnapshot()).isEqualTo("2099-05-01|||");
     }
 
     @Test

@@ -16,12 +16,18 @@ public enum ChecklistWarning {
             "The deadline has passed. Please check and take action right away.",
             "已超过截止期限。请立即确认并处理。",
             "Đã quá hạn. Vui lòng kiểm tra và xử lý ngay."),
-    /** 외국인등록·거소신고(CL-01·CL-02) 마감 D-30 이내 */
+    /** 외국인등록(CL-01) 마감 D-30 이내 */
     REGISTRATION_DUE(
             "외국인등록 기한이 30일 이내로 임박했습니다. 기한 초과 시 과태료 및 불이익이 발생합니다.",
             "Your foreigner registration deadline is within 30 days. Missing it can lead to a fine and other disadvantages.",
             "外国人登录期限已不足30天。逾期将被处以罚款并可能产生其他不利影响。",
             "Hạn đăng ký người nước ngoài còn dưới 30 ngày. Quá hạn có thể bị phạt tiền và chịu bất lợi khác."),
+    /** 재외동포 거소신고(CL-02) 마감 D-30 이내 (BE #56: 외국인등록 문구가 F-4 회원에게 맞지 않음) */
+    DOMESTIC_RESIDENCE_DUE(
+            "거소신고 기한이 30일 이내로 임박했습니다. 기한 초과 시 과태료 및 불이익이 발생합니다.",
+            "Your domestic residence report deadline is within 30 days. Missing it can lead to a fine and other disadvantages.",
+            "居所申报期限已不足30天。逾期将被处以罚款并可能产生其他不利影响。",
+            "Hạn khai báo cư trú trong nước còn dưới 30 ngày. Quá hạn có thể bị phạt tiền và chịu bất lợi khác."),
     /** 체류지 변경 신고(LC-01-1) 마감 D-7 이내 */
     RESIDENCE_REPORT_DUE(
             "체류지 변경 신고 마감(전입 후 15일 이내) 기한이 7일 이내로 임박했습니다. 기한 초과 시 과태료가 부과됩니다.",

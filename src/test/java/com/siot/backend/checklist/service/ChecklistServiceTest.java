@@ -14,6 +14,8 @@ import com.siot.backend.member.repository.AppUserRepository;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -163,7 +165,9 @@ class ChecklistServiceTest {
         org.springframework.test.util.ReflectionTestUtils.setField(guide, "id", 1L);
 
         given(guideRepository.findByCode(code)).willReturn(Optional.of(guide));
-        given(progressRepository.findById(any(ChecklistProgressId.class))).willReturn(Optional.empty());
+        // 같은 요청이 먼저 넣은 행이 있어도 (또는 방금 넣은 행) 조회해 상태를 바꾼다 (BE #54)
+        ChecklistProgress row = ChecklistProgress.of(userId, 1L, "", ProgressStatus.NOT_APPLICABLE);
+        given(progressRepository.findById(any(ChecklistProgressId.class))).willReturn(Optional.of(row));
 
         ChecklistProgressUpdateRequest request = new ChecklistProgressUpdateRequest("", ProgressStatus.DONE);
 
@@ -171,7 +175,8 @@ class ChecklistServiceTest {
         checklistService.updateProgress(userId, code, request);
 
         // then
-        verify(progressRepository).save(any(ChecklistProgress.class));
+        verify(progressRepository).insertIfAbsent(userId, 1L, "", "DONE");
+        assertThat(row.getStatus()).isEqualTo(ProgressStatus.DONE);
     }
 
     @Test
@@ -232,6 +237,63 @@ class ChecklistServiceTest {
             assertThat(item.warningMessage()).isEqualTo(ChecklistWarning.REGISTRATION_DUE.message(language));
         }
         assertThat(ChecklistWarning.REGISTRATION_DUE.message("en")).startsWith("Your foreigner registration");
+    }
+
+    /** CL-01 또는 CL-02 하나만 있는 체크리스트. 입국일 = 오늘 - daysSinceEntry (마감 = 입국 + 90일) */
+    private void givenRegistrationChecklist(Long userId, boolean f4, long daysSinceEntry, List<ChecklistProgress> progress) {
+        AppUser user = AppUser.create("registration@siot.kr", "hash");
+        user.updateOnboarding(UserType.NEW, LocalDate.now().minusDays(daysSinceEntry), Purpose.WORK,
+                f4 ? Set.of(Residence.F4) : Set.of(), null);
+        given(appUserRepository.findById(userId)).willReturn(Optional.of(user));
+        Guide guide = Guide.create(f4 ? "CL-02" : "CL-01", "CHECKLIST", ItemType.REQUIRED, "기초 행정", 1, null, false);
+        org.springframework.test.util.ReflectionTestUtils.setField(guide, "id", 1L);
+        given(guideRepository.findByKindOrderBySortOrderAsc("CHECKLIST")).willReturn(List.of(guide));
+        given(guideRepository.findByKindOrderBySortOrderAsc("LIFE_CHANGE_TASK")).willReturn(Collections.emptyList());
+        given(guideTranslationRepository.findByGuideIdInAndLanguage(anyCollection(), anyString())).willReturn(List.of());
+        given(progressRepository.findByUserId(userId)).willReturn(progress);
+        given(lifeChangeRepository.findByUserId(userId)).willReturn(Collections.emptyList());
+        given(guideDocumentReferenceRepository.findByGuideIdIn(anyCollection())).willReturn(Collections.emptyList());
+    }
+
+    @ParameterizedTest
+    @EnumSource(ProgressStatus.class)
+    @DisplayName("CHK-08 완료·해당 없음 항목은 마감 임박이어도, 기한이 지났어도 경고하지 않는다 (BE #47)")
+    void doneOrNotApplicableItemsDoNotWarn(ProgressStatus status) {
+        for (long daysSinceEntry : new long[]{80, 100}) { // D-10, 기한 지남
+            givenRegistrationChecklist(1L, false, daysSinceEntry, List.of(ChecklistProgress.of(1L, 1L, "", status)));
+
+            ChecklistItemResponse item = checklistService.getMyChecklist(1L, "ko").items().get(0);
+
+            assertThat(item.status()).isEqualTo(status.name());
+            assertThat(item.warning()).isFalse();
+            assertThat(item.warningType()).isNull();
+            assertThat(item.warningMessage()).isNull();
+        }
+    }
+
+    @Test
+    @DisplayName("CHK-08 거소신고(CL-02) 마감 임박은 외국인등록이 아니라 거소신고 문구로 (BE #56)")
+    void domesticResidenceReportWarnsWithItsOwnMessage() {
+        givenRegistrationChecklist(1L, true, 80, Collections.emptyList());
+
+        for (String language : List.of("ko", "en", "zh", "vi")) {
+            ChecklistItemResponse item = checklistService.getMyChecklist(1L, language).items().get(0);
+            assertThat(item.code()).isEqualTo("CL-02");
+            assertThat(item.warningType()).isEqualTo("DOMESTIC_RESIDENCE_DUE");
+            assertThat(item.warningMessage()).isEqualTo(ChecklistWarning.DOMESTIC_RESIDENCE_DUE.message(language));
+        }
+        assertThat(ChecklistWarning.DOMESTIC_RESIDENCE_DUE.message("ko")).startsWith("거소신고");
+    }
+
+    @Test
+    @DisplayName("기한 지난 항목의 dDayText 는 요청 언어로 (BE #56)")
+    void pastDeadlineTextFollowsRequestedLanguage() {
+        givenRegistrationChecklist(1L, false, 100, Collections.emptyList());
+
+        assertThat(checklistService.getMyChecklist(1L, "ko").items().get(0).dDayText()).isEqualTo("기한 지남");
+        assertThat(checklistService.getMyChecklist(1L, "en").items().get(0).dDayText()).isEqualTo("Past due");
+        assertThat(checklistService.getMyChecklist(1L, "zh").items().get(0).dDayText()).isEqualTo("已逾期");
+        assertThat(checklistService.getMyChecklist(1L, "vi").items().get(0).dDayText()).isEqualTo("Đã quá hạn");
     }
 
     @Test

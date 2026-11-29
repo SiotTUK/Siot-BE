@@ -49,13 +49,14 @@ class MemberLifeChangeServiceTest {
     @Test
     @DisplayName("올바른 코드면 생활 변화를 새로 등록한다")
     void register_validCode_saves() {
-        given(memberLifeChangeRepository.findById(new MemberLifeChangeId(1L, "LC-08"))).willReturn(Optional.empty());
-        given(memberLifeChangeRepository.save(any(MemberLifeChange.class))).willAnswer(inv -> inv.getArgument(0));
+        // 없으면 넣고(BE #54) 조회한 행의 기준일을 바꾼다
+        given(memberLifeChangeRepository.findById(new MemberLifeChangeId(1L, "LC-08")))
+                .willReturn(Optional.of(MemberLifeChange.of(1L, "LC-08", BASE_DATE.minusDays(3))));
 
         LifeChangeResponse response = memberLifeChangeService.registerLifeChange(1L, new LifeChangeRequest("LC-08", BASE_DATE));
 
-        assertThat(response).isNotNull();
-        verify(memberLifeChangeRepository).save(any(MemberLifeChange.class));
+        assertThat(response.baseDate()).isEqualTo(BASE_DATE);
+        verify(memberLifeChangeRepository).insertIfAbsent(1L, "LC-08", BASE_DATE);
     }
 
     @ParameterizedTest
@@ -101,8 +102,8 @@ class MemberLifeChangeServiceTest {
     @Test
     @DisplayName("이사일이 오늘이면 저장하고, 다른 생활 변화는 미래 날짜도 저장한다 (BE #21)")
     void register_todayMoveAndFutureOtherDates_saved() {
-        given(memberLifeChangeRepository.findById(any(MemberLifeChangeId.class))).willReturn(Optional.empty());
-        given(memberLifeChangeRepository.save(any(MemberLifeChange.class))).willAnswer(inv -> inv.getArgument(0));
+        given(memberLifeChangeRepository.findById(any(MemberLifeChangeId.class)))
+                .willAnswer(inv -> Optional.of(MemberLifeChange.of(1L, "LC-01", BASE_DATE)));
 
         assertThat(memberLifeChangeService.registerLifeChange(1L,
                 new LifeChangeRequest("LC-01", LocalDate.of(2026, 11, 27))).baseDate()).isEqualTo("2026-11-27");
