@@ -341,8 +341,7 @@ public class ChatService {
                 if (!chunks.isEmpty()) {
                     best = Math.max(best, chunks.get(0).relevance());
                 }
-                // CB-12: 관련도가 기준 미만인 조각은 근거로 쓰지 않는다
-                results.add(chunks.stream().filter(c -> c.relevance() >= properties.minRelevance()).toList());
+                results.add(evidence(chunks, properties.minRelevance(), properties.relevanceMargin()));
             }
             relevant = interleave(results);
             if (relevant.isEmpty()) {
@@ -414,6 +413,19 @@ public class ChatService {
                     : history.get(history.size() - 1).question() + "\n" + question);
         }
         return rewritten == null || rewritten.equals(question) ? List.of(question) : List.of(rewritten, question);
+    }
+
+    /**
+     * 검색 결과 하나(관련도 높은 순)에서 근거로 쓸 조각.
+     * CB-12: 관련도가 기준 미만인 조각은 쓰지 않는다. 1위보다 margin 넘게 낮은 조각도 빼서, 기준만 겨우 넘은
+     * 다른 주제의 문서가 출처로 붙지 않게 한다. 검색어마다 관련도 크기가 달라 1위는 결과마다 따로 본다.
+     */
+    static List<RetrievedChunk> evidence(List<RetrievedChunk> chunks, double minRelevance, double margin) {
+        if (chunks.isEmpty()) {
+            return chunks;
+        }
+        double floor = Math.max(minRelevance, chunks.get(0).relevance() - margin);
+        return chunks.stream().filter(c -> c.relevance() >= floor).toList();
     }
 
     /**

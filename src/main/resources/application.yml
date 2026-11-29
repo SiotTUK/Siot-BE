@@ -85,6 +85,8 @@ siot:
   # 챗봇 (CB-12~17). 근거 기준값은 실제 문서 적재 후 평가 세트(CB-01)로 조정한다
   chatbot:
     min-relevance: ${CHATBOT_MIN_RELEVANCE:0.6}
+    # 같은 검색 결과의 1위보다 이만큼 넘게 낮은 조각은 출처에서 뺀다 (주민세 질문: 0.749·0.709 문서와 0.627 다른 주제 문서)
+    relevance-margin: ${CHATBOT_RELEVANCE_MARGIN:0.1}
     top-k: ${CHATBOT_TOP_K:5}
     max-sources: 3
     max-question-length: 1000

@@ -18,7 +18,7 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * 행사 번역 (EVE-02, COM-02). 번역 대상은 행사명·상세 설명·장소.
+ * 행사 번역 (EVE-02, COM-02). 번역 대상은 행사명·상세 설명·장소·요금 안내.
  * <ul>
  *     <li>보이는 행사(ACTIVE, 끝나지 않음) 중 en/zh/vi 번역이 없거나 source_revision 이 event.revision 과 다른 것만</li>
  *     <li>Gemini 호출은 트랜잭션 밖에서, 호출 사이에 쉰다 (무료 등급 분당 한도)</li>
@@ -56,7 +56,7 @@ public class EventTranslationUpdater {
     }
 
     /** 원문과 revision 을 함께 읽은 것 */
-    private record Original(int revision, String title, String description, String venue) {
+    private record Original(int revision, String title, String description, String venue, String priceInfo) {
     }
 
     /** @return 번역을 저장한 행사 수 */
@@ -103,8 +103,9 @@ public class EventTranslationUpdater {
         Map<String, String> titles = translateAll(original.get().title());
         Map<String, String> descriptions = translateAll(original.get().description());
         Map<String, String> venues = translateAll(original.get().venue());
+        Map<String, String> prices = translatePrice(eventId, original.get().priceInfo());
         Boolean saved = transactionTemplate.execute(status ->
-                save(eventId, original.get().revision(), titles, descriptions, venues));
+                save(eventId, original.get().revision(), titles, descriptions, venues, prices));
         return Boolean.TRUE.equals(saved);
     }
 
@@ -115,7 +116,20 @@ public class EventTranslationUpdater {
             return Optional.empty();
         }
         return Optional.of(new Original(event.get().getRevision(), ko.get().getTitle(), ko.get().getDescription(),
-                ko.get().getVenue()));
+                ko.get().getVenue(), event.get().getPriceInfo()));
+    }
+
+    /**
+     * 요금 안내 번역. "10만 원"처럼 짧은 글은 번역에 한글이 남아 실패하기 쉬운데, 그 때문에 이 행사와 뒤의 행사 번역까지
+     * 멈추지 않게 실패하면 언어마다 null 로 둔다 (회원 화면은 한국어 원문을 보여 준다)
+     */
+    private Map<String, String> translatePrice(Long eventId, String priceInfo) {
+        try {
+            return translateAll(priceInfo);
+        } catch (AiUnavailableException e) {
+            log.warn("Event {} price translation failed, showing the Korean text: {}", eventId, e.getMessage());
+            return translateAll(null);
+        }
     }
 
     /** 원문이 비어 있으면 호출하지 않고 언어마다 null */
@@ -130,7 +144,7 @@ public class EventTranslationUpdater {
 
     /** 번역하는 동안 원문이 다시 바뀌었으면 저장하지 않는다 (다음 주기에 새 원문으로) */
     private boolean save(Long eventId, int revision, Map<String, String> titles, Map<String, String> descriptions,
-                         Map<String, String> venues) {
+                         Map<String, String> venues, Map<String, String> prices) {
         Optional<Event> event = eventRepository.findById(eventId);
         if (event.isEmpty() || event.get().getRevision() != revision) {
             return false;
@@ -141,10 +155,10 @@ public class EventTranslationUpdater {
             String venue = EventTexts.limit(venues.get(language));
             Optional<EventTranslation> row = translationRepository.findById(new EventTranslationId(language, eventId));
             if (row.isPresent()) {
-                row.get().applyTranslation(title, descriptions.get(language), venue, revision);
+                row.get().applyTranslation(title, descriptions.get(language), venue, prices.get(language), revision);
             } else if (title != null && !title.isBlank()) {
                 translationRepository.save(new EventTranslation(eventId, language, title,
-                        descriptions.get(language), venue, revision));
+                        descriptions.get(language), venue, prices.get(language), revision));
             }
         }
         return true;

@@ -30,6 +30,13 @@ public class EventTranslation {
 
     private String venue;
 
+    /**
+     * 번역한 요금 안내 (en/zh/vi 행만). 원문은 event.price_info 에 있고 관리자가 원문만 고치므로 잠금이 없다.
+     * ko 행은 늘 null
+     */
+    @Column(name = "price_info", columnDefinition = "text")
+    private String priceInfo;
+
     @Column(name = "title_locked", nullable = false)
     private boolean titleLocked = false;
 
@@ -51,6 +58,13 @@ public class EventTranslation {
         this.description = description;
         this.venue = venue;
         this.sourceRevision = sourceRevision;
+    }
+
+    /** 번역 행 (요금 안내 포함) */
+    public EventTranslation(Long eventId, String language, String title, String description, String venue,
+                            String priceInfo, Integer sourceRevision) {
+        this(eventId, language, title, description, venue, sourceRevision);
+        this.priceInfo = priceInfo;
     }
 
     /**
@@ -95,7 +109,9 @@ public class EventTranslation {
     }
 
     /** 번역문을 반영한다 (잠긴 칸은 관리자가 고친 번역이므로 두고, 원문이 없는 칸은 비운다) */
-    public void applyTranslation(String newTitle, String newDescription, String newVenue, int revision) {
+    public void applyTranslation(String newTitle, String newDescription, String newVenue, String newPriceInfo,
+                                 int revision) {
+        priceInfo = newPriceInfo;
         if (!titleLocked && newTitle != null) {
             title = newTitle;
         }

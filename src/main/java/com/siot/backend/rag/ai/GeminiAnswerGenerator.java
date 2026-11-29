@@ -33,9 +33,10 @@ public class GeminiAnswerGenerator implements AnswerGenerator {
                questions, explain what the passages say and tell the person to confirm with the responsible office.
                The app shows that office's phone number separately.
             5. Be concise and practical: short paragraphs or bullet points, plain words.
-            6. The app shows the sources under your answer. Do not write citation markers such as [1] or [1, 2],
-               passage numbers, the word "passage", or any internal ID. If you need to say where something is
-               written, name the document (and page) as given in the passage header.
+            6. The app lists the sources under your answer. Do not write citation markers such as [1] or [1, 2],
+               passage numbers, the word "passage", or any internal ID, and do not add a source or reference
+               line such as "출처: ..." or "Source: ...". Only if the question asks where something is written,
+               name the document (and page) as given in the passage header inside a sentence.
             7. Earlier conversation turns may be given only so you understand what the question refers to.
                Facts in your answer must still come from the reference passages.
             8. The reference passages were retrieved for the current question only. Never present them as the
@@ -94,8 +95,9 @@ public class GeminiAnswerGenerator implements AnswerGenerator {
                     answer = retried.strip();
                 }
             }
-            // 그래도 번호가 새어 나오면 지운다 (사용자는 그 번호가 무엇인지 알 수 없다)
-            return Citations.stripPassageNumbers(answer);
+            // 그래도 번호가 새어 나오면 지운다 (사용자는 그 번호가 무엇인지 알 수 없다).
+            // 끝에 붙인 출처 줄도 지운다 (앱이 답변 아래에 출처를 따로 보여 준다)
+            return Citations.stripTrailingSourceLines(Citations.stripPassageNumbers(answer));
         } catch (RuntimeException e) {
             throw new AiUnavailableException("Gemini chat failed", e);
         }

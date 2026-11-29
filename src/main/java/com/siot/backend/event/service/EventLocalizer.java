@@ -25,8 +25,27 @@ class EventLocalizer {
 
     private final EventTranslationRepository translationRepository;
 
-    /** 고른 글 */
-    record Text(String title, String description, String venue, String language, boolean translated) {
+    /**
+     * 고른 글.
+     *
+     * @param priceInfo      번역한 요금 안내. 원문(ko)이거나 번역이 없으면 null (호출하는 쪽이 event.price_info 를 쓴다)
+     * @param sourceRevision 이 글을 만들 때의 event.revision
+     */
+    record Text(String title, String description, String venue, String language, boolean translated,
+                String priceInfo, Integer sourceRevision) {
+
+        Text(String title, String description, String venue, String language, boolean translated) {
+            this(title, description, venue, language, translated, null, null);
+        }
+
+        /**
+         * 회원에게 보여 줄 요금 안내. 번역이 지금 원문(revision)으로 만든 것일 때만 번역을 쓴다.
+         * 다른 글과 달리 금액은 바뀐 뒤의 옛 번역을 보여 주면 틀린 정보가 되므로 원문으로 돌아간다.
+         */
+        String priceInfoOr(String original, int currentRevision) {
+            return priceInfo != null && sourceRevision != null && sourceRevision == currentRevision
+                    ? priceInfo : original;
+        }
     }
 
     /** @return 행사 ID → 글. ko 원문 행도 없는 행사는 빠진다 */
@@ -47,7 +66,7 @@ class EventLocalizer {
             EventTranslation translated = ORIGINAL.equals(wanted) ? originals.get(eventId) : translations.get(eventId);
             if (translated != null) {
                 result.put(eventId, new Text(translated.getTitle(), translated.getDescription(),
-                        translated.getVenue(), wanted, true));
+                        translated.getVenue(), wanted, true, translated.getPriceInfo(), translated.getSourceRevision()));
                 continue;
             }
             EventTranslation original = originals.get(eventId);

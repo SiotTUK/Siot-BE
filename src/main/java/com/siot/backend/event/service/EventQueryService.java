@@ -144,7 +144,8 @@ public class EventQueryService {
         boolean subscribed = subscriptionRepository.existsByUserIdAndEventIdAndEnabledTrue(userId, eventId);
         return new EventDetailResponse(event.getId(), text.title(), text.description(), text.venue(),
                 event.getStartsOn(), event.getEndsOn(), event.getStartsAt(), event.getEndsAt(), event.isTimeUnknown(),
-                event.getPriceInfo(), event.getApplicationDeadline(), event.getApplicationUrl(), event.getSourceUrl(),
+                text.priceInfoOr(event.getPriceInfo(), event.getRevision()),
+                event.getApplicationDeadline(), event.getApplicationUrl(), event.getSourceUrl(),
                 event.getRegionCode(), event.getCategory().name(), event.getCategory().displayName(language(userId)),
                 event.isMulticultural(), subscribed, text.language(), text.translated(), event.getThumbnailUrl());
     }
