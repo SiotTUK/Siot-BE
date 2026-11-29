@@ -118,14 +118,15 @@ public class Guide {
         this.updatedAt = now;
     }
 
+    /**
+     * 생활수칙 기본 정보를 바꾼다. category·contact·sourceUrl 은 null 이면 그대로이고,
+     * contact·sourceUrl 은 빈 문자열이면 지우고 앞뒤 공백은 뗀다 (등록과 같은 결과, BE #52)
+     */
     public void updateRule(String category, int sortOrder, boolean faq, String contact, String sourceUrl, Long adminId, OffsetDateTime now) {
         if (category != null) this.category = category;
         this.sortOrder = sortOrder;
         this.faq = faq;
-        if (contact != null) this.contact = contact;
-        if (sourceUrl != null) this.sourceUrl = sourceUrl;
-        this.updatedBy = adminId;
-        this.updatedAt = now;
+        updateSourceAndContact(sourceUrl, contact, adminId, now);
     }
 
     /** #14 확인일. null 이면 그대로 */

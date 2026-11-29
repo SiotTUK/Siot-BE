@@ -28,6 +28,10 @@ public record CollectedEvent(String externalId, String title, LocalDate startsOn
                              String thumbnailUrl) {
 
     public CollectedEvent {
+        // VARCHAR(255) 칸. 넘으면 그 출처의 수집 전체가 저장에 실패하므로 여기서 맞춘다 (BE #48)
+        externalId = EventTexts.externalId(externalId);
+        title = EventTexts.limit(title);
+        venue = EventTexts.limit(venue);
         if (category == null) {
             category = EventCategory.EVENT;
         }

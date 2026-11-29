@@ -24,6 +24,7 @@ import java.util.Optional;
  *     <li>Gemini 호출은 트랜잭션 밖에서, 호출 사이에 쉰다 (무료 등급 분당 한도)</li>
  *     <li>번역이 실패하면(AiUnavailableException) 이번 주기는 멈추고 남은 행사는 다음 주기에 다시 한다.
  *         수집 결과(event_collection_run)는 실패로 보지 않는다</li>
+ *     <li>행사 하나의 다른 오류(저장 실패 등)는 로그만 남기고 다음 행사로 넘어간다</li>
  *     <li>관리자가 잠근 번역 칸(*_locked)은 덮어쓰지 않는다</li>
  * </ul>
  */
@@ -79,6 +80,9 @@ public class EventTranslationUpdater {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 break;
+            } catch (RuntimeException e) {
+                // 행사 하나의 예상하지 못한 오류(저장 실패 등)로 뒤의 행사까지 멈추지 않게 넘어간다 (BE #48)
+                log.error("Event translation failed for event {}, skipping", eventId, e);
             }
         }
         return translated;
@@ -132,13 +136,15 @@ public class EventTranslationUpdater {
             return false;
         }
         for (String language : Translator.TARGET_LANGUAGES) {
-            String title = titles.get(language);
+            // 번역문은 고유명사 뒤에 원문을 붙여 원문보다 길어지기 쉽다. VARCHAR(255) 칸에 맞춘다 (BE #48)
+            String title = EventTexts.limit(titles.get(language));
+            String venue = EventTexts.limit(venues.get(language));
             Optional<EventTranslation> row = translationRepository.findById(new EventTranslationId(language, eventId));
             if (row.isPresent()) {
-                row.get().applyTranslation(title, descriptions.get(language), venues.get(language), revision);
+                row.get().applyTranslation(title, descriptions.get(language), venue, revision);
             } else if (title != null && !title.isBlank()) {
                 translationRepository.save(new EventTranslation(eventId, language, title,
-                        descriptions.get(language), venues.get(language), revision));
+                        descriptions.get(language), venue, revision));
             }
         }
         return true;

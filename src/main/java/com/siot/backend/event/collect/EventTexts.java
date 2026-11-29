@@ -1,17 +1,21 @@
 package com.siot.backend.event.collect;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.time.format.ResolverStyle;
+import java.util.HexFormat;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /** 출처 응답의 글·날짜·시각을 다듬는다 */
 public final class EventTexts {
 
-    /** event_translation.title 길이 */
+    /** event_translation.title·venue, event.external_id 길이 */
     static final int TITLE_MAX = 255;
 
     private static final DateTimeFormatter ISO = DateTimeFormatter.ofPattern("uuuu-MM-dd")
@@ -139,6 +143,32 @@ public final class EventTexts {
             return cleaned;
         }
         return cleaned.substring(0, TITLE_MAX);
+    }
+
+    /**
+     * VARCHAR(255) 칸(행사명·장소)에 맞게 자른다. 넘으면 끝을 "…"로 (BE #48: 넘으면 저장이 실패한다)
+     */
+    public static String limit(String text) {
+        if (text == null || text.length() <= TITLE_MAX) {
+            return text;
+        }
+        return text.substring(0, TITLE_MAX - 1) + "…";
+    }
+
+    /**
+     * event.external_id(VARCHAR 255)에 맞춘다. 넘으면 SHA-256 16진수(64자)로 바꾼다.
+     * 자르면 앞부분이 같은 서로 다른 행사가 같은 ID 가 되므로 해시를 쓴다 (BE #48)
+     */
+    public static String externalId(String id) {
+        if (id == null || id.length() <= TITLE_MAX) {
+            return id;
+        }
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(id.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     /** yyyy-MM-dd 만. 아니면 null */

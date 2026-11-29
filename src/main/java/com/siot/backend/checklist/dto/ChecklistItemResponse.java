@@ -45,7 +45,7 @@ public record ChecklistItemResponse(
         LocalDate deadline,
         @Schema(description = "D-day 일수 (음수: 지남, 0: 오늘, 양수: 남음)")
         Long dDay,
-        @Schema(description = "D-day 표시 문구 (D-73, D-Day, 기한 지남 등)")
+        @Schema(description = "D-day 표시 문구 (D-73, D-Day, 기한 지남 등). 기한 지남은 요청 언어 (COM-02)")
         String dDayText,
         @Schema(description = "상태: TODO / DONE / NOT_APPLICABLE / OVERDUE", example = "TODO")
         String status,
@@ -64,14 +64,14 @@ public record ChecklistItemResponse(
         boolean highlighted,
 
         // CHK-08 경고 표시 (외국인등록 D-30, 체류지 변경 D-7, 기한 지남 등)
-        @Schema(description = "CHK-08 경고 표시 여부 (외국인등록 D-30, 체류지 변경 D-7, 기한 초과 등)", example = "true")
+        @Schema(description = "CHK-08 경고 표시 여부 (외국인등록·거소신고 D-30, 체류지 변경 D-7, 기한 초과 등). 완료·해당 없음 항목은 false", example = "true")
         boolean warning,
         @Schema(description = "CHK-08 경고 문구 (요청 언어, COM-02). 경고가 없으면 null", nullable = true,
                 example = "외국인등록 기한이 30일 이내로 임박했습니다. 기한 초과 시 과태료 및 불이익이 발생합니다.")
         String warningMessage,
-        @Schema(description = "CHK-08 경고 종류: OVERDUE(기한 지남) / REGISTRATION_DUE(외국인등록 D-30) / "
+        @Schema(description = "CHK-08 경고 종류: OVERDUE(기한 지남) / REGISTRATION_DUE(외국인등록 D-30) / DOMESTIC_RESIDENCE_DUE(거소신고 D-30) / "
                 + "RESIDENCE_REPORT_DUE(체류지 변경 신고 D-7). 경고가 없으면 null", nullable = true,
-                allowableValues = {"OVERDUE", "REGISTRATION_DUE", "RESIDENCE_REPORT_DUE"}, example = "REGISTRATION_DUE")
+                allowableValues = {"OVERDUE", "REGISTRATION_DUE", "DOMESTIC_RESIDENCE_DUE", "RESIDENCE_REPORT_DUE"}, example = "REGISTRATION_DUE")
         String warningType,
 
         // CHK-06 출처 쪽수

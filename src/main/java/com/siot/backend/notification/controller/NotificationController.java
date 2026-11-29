@@ -2,6 +2,7 @@ package com.siot.backend.notification.controller;
 
 import com.siot.backend.auth.security.MemberPrincipal;
 import com.siot.backend.global.common.ApiResponse;
+import com.siot.backend.global.common.PageRequests;
 import com.siot.backend.global.common.PageResponse;
 import com.siot.backend.global.config.openapi.ApiErrorCodes;
 import com.siot.backend.global.config.openapi.SuccessStatus;
@@ -12,13 +13,10 @@ import com.siot.backend.notification.dto.NotificationResponse;
 import com.siot.backend.notification.dto.UnreadCountResponse;
 import com.siot.backend.notification.service.NotificationService;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
-import org.springdoc.core.annotations.ParameterObject;
-import org.springframework.data.domain.Pageable;
-import org.springframework.data.domain.Sort;
-import org.springframework.data.web.PageableDefault;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
@@ -37,9 +35,10 @@ public class NotificationController {
     @GetMapping
     public ResponseEntity<ApiResponse<PageResponse<NotificationResponse>>> getNotifications(
             @AuthenticationPrincipal MemberPrincipal principal,
-            @ParameterObject @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable
+            @Parameter(description = "페이지 (0부터)") @RequestParam(defaultValue = "0") int page,
+            @Parameter(description = "페이지 크기 (최대 100)") @RequestParam(defaultValue = "20") int size
     ) {
-        return ResponseEntity.ok(ApiResponse.of(notificationService.getNotifications(principal.getId(), pageable)));
+        return ResponseEntity.ok(ApiResponse.of(notificationService.getNotifications(principal.getId(), PageRequests.of(page, size))));
     }
 
     @Operation(summary = "안 읽은 알림 개수 조회")
