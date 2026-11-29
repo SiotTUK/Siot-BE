@@ -3,7 +3,6 @@ package com.siot.backend.notification.service;
 import com.siot.backend.global.common.PageResponse;
 import com.siot.backend.global.exception.BusinessException;
 import com.siot.backend.global.exception.ErrorCode;
-import com.siot.backend.checklist.domain.ChecklistProgress;
 import com.siot.backend.checklist.domain.Guide;
 import com.siot.backend.checklist.domain.GuideTranslation;
 import com.siot.backend.checklist.domain.MemberLifeChange;
@@ -12,6 +11,7 @@ import com.siot.backend.checklist.repository.ChecklistProgressRepository;
 import com.siot.backend.checklist.repository.GuideRepository;
 import com.siot.backend.checklist.repository.GuideTranslationRepository;
 import com.siot.backend.checklist.repository.MemberLifeChangeRepository;
+import com.siot.backend.checklist.service.ChecklistRules;
 import com.siot.backend.member.domain.AppUser;
 import com.siot.backend.member.repository.AppUserRepository;
 import com.siot.backend.notification.domain.EmailDeliveryStatus;
@@ -23,6 +23,7 @@ import com.siot.backend.notification.dto.NotificationPreferenceUpdateRequest;
 import com.siot.backend.notification.dto.NotificationResponse;
 import com.siot.backend.notification.repository.NotificationPreferenceRepository;
 import com.siot.backend.notification.repository.NotificationRepository;
+import com.siot.backend.schedule.service.TaxDeadlines;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -30,8 +31,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.*;
+import java.util.function.Supplier;
 
 @Service
 @RequiredArgsConstructor
@@ -45,6 +48,7 @@ public class NotificationService {
     private final ChecklistProgressRepository checklistProgressRepository;
     private final MemberLifeChangeRepository memberLifeChangeRepository;
     private final GuideRepository guideRepository;
+    private final TaxDeadlines taxDeadlines;
     /** 한국 시간 (ClockConfig) */
     private final Clock clock;
 
@@ -172,11 +176,11 @@ public class NotificationService {
 
     /**
      * NTF-07: 안내 내용 변경 알림 (인앱 + 인증된 이메일).
-     * 대상은 기준 날짜를 입력했고 그 항목을 완료·해당 없음으로 표시하지 않은 회원이다.
+     * 대상은 그 항목이 지금 체크리스트에 보이고(표시 조건, BE #55), 지금 회차를 완료·해당 없음으로 표시하지 않은 회원이다.
      * <ul>
-     *   <li>체크리스트(CL-xx): 입국일을 입력한 회원. 1회성 항목의 완료 기록으로 거른다</li>
-     *   <li>생활 변화 할 일(LC-xx-n): 그 생활 변화(이사일 등)를 등록한 회원. 그 회차(기준일)의 완료 기록으로 거른다</li>
-     *   <li>생활수칙: 기준 날짜가 없으므로 알림을 보내지 않는다 (상세 화면의 변경 표시만)</li>
+     *   <li>체크리스트(CL-xx): 온보딩을 마친 회원 중 그 항목의 표시 조건(처음 입국·거주 중, 목적, 거주 형태, 체류 만료일 등)에 맞는 회원</li>
+     *   <li>생활 변화 할 일(LC-xx-n): 그 생활 변화(이사일 등)를 등록했고 표시 조건에 맞는 회원. 그 회차(기준일)의 완료 기록으로 거른다</li>
+     *   <li>생활수칙: 체크리스트 항목이 아니므로 알림을 보내지 않는다 (상세 화면의 변경 표시만)</li>
      * </ul>
      */
     @Transactional
@@ -221,25 +225,69 @@ public class NotificationService {
     private record NoticeTarget(AppUser user, String periodKey) {
     }
 
+    /**
+     * 그 항목이 지금 체크리스트에 보이는 회원 (BE #55). 표시 조건과 회차 키는 체크리스트 화면과 같은 규칙
+     * ({@link ChecklistRules})이라, 공부 목적 항목(CL-06)의 변경은 일·가족 목적 회원에게 가지 않고,
+     * 입국일이 없어도 그 항목이 보이는 회원(거주 중 F-4 의 CL-13 등)은 받는다.
+     */
     private List<NoticeTarget> noticeTargets(Guide guide) {
+        LocalDate today = LocalDate.now(clock);
+        Supplier<TaxDeadlines.Table> taxes = memoize(() -> taxDeadlines.load(today.getYear() - 1, today.getYear()));
+
+        List<AppUser> candidates;
         if ("CHECKLIST".equals(guide.getKind())) {
-            return appUserRepository.findByEntryDateIsNotNull().stream()
-                    .map(user -> new NoticeTarget(user, ChecklistProgress.ONCE))
+            // 체크리스트 항목은 온보딩 답만으로 보인다
+            candidates = appUserRepository.findByUserTypeIsNotNull();
+        } else if ("LIFE_CHANGE_TASK".equals(guide.getKind()) && guide.getLifeChangeCode() != null) {
+            // 생활 변화 할 일은 그 생활 변화를 등록한 회원에게만 보인다
+            List<Long> userIds = memberLifeChangeRepository.findByLifeChangeCode(guide.getLifeChangeCode()).stream()
+                    .filter(change -> change.getBaseDate() != null)
+                    .map(MemberLifeChange::getUserId)
+                    .distinct()
                     .toList();
+            candidates = userIds.isEmpty() ? List.of() : appUserRepository.findAllById(userIds);
+        } else {
+            return List.of();
         }
-        if ("LIFE_CHANGE_TASK".equals(guide.getKind()) && guide.getLifeChangeCode() != null) {
-            List<NoticeTarget> targets = new ArrayList<>();
-            for (MemberLifeChange change : memberLifeChangeRepository.findByLifeChangeCode(guide.getLifeChangeCode())) {
-                if (change.getBaseDate() == null) {
-                    continue;
-                }
-                // 생활 변화 할 일의 회차 키 = 기준일
-                appUserRepository.findById(change.getUserId())
-                        .ifPresent(user -> targets.add(new NoticeTarget(user, change.getBaseDate().toString())));
+
+        List<NoticeTarget> targets = new ArrayList<>();
+        for (AppUser user : candidates) {
+            if (!user.isOnboarded()) {
+                continue;
             }
-            return targets;
+            Map<String, LocalDate> lifeChanges = "LIFE_CHANGE_TASK".equals(guide.getKind())
+                    ? lifeChangesOf(user.getId()) : Map.of();
+            if (!ChecklistRules.display(guide, user, lifeChanges).visible()) {
+                continue;
+            }
+            String periodKey = ChecklistRules.period(guide, user, lifeChanges, today, taxes).periodKey();
+            targets.add(new NoticeTarget(user, periodKey));
         }
-        return List.of();
+        return targets;
+    }
+
+    private Map<String, LocalDate> lifeChangesOf(Long userId) {
+        Map<String, LocalDate> lifeChanges = new HashMap<>();
+        for (MemberLifeChange change : memberLifeChangeRepository.findByUserId(userId)) {
+            if (change.getBaseDate() != null) {
+                lifeChanges.putIfAbsent(change.getLifeChangeCode(), change.getBaseDate());
+            }
+        }
+        return lifeChanges;
+    }
+
+    private static <T> Supplier<T> memoize(Supplier<T> supplier) {
+        return new Supplier<>() {
+            private T value;
+
+            @Override
+            public T get() {
+                if (value == null) {
+                    value = supplier.get();
+                }
+                return value;
+            }
+        };
     }
 
     /** 그 회차를 완료(DONE) 또는 해당 없음(NOT_APPLICABLE)으로 표시했으면 true */

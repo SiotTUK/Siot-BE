@@ -38,7 +38,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /**
  * ADM-01 관리자 지정·권한 변경, ADM-08 부정 평가·미응답 질문 관리 통합 테스트.
  */
-@SpringBootTest(properties = "siot.admin.emails=Boss@Example.com, second-admin@example.com")
+@SpringBootTest(properties = {"siot.admin.emails=Boss@Example.com, second-admin@example.com",
+        "siot.translation.async=false"}) // 저장 응답 직후 번역을 확인한다 (BE #50)
 @AutoConfigureMockMvc
 @Import(TestcontainersConfiguration.class)
 class AdminIntegrationTest {

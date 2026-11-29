@@ -40,6 +40,7 @@ public interface AppUserRepository extends JpaRepository<AppUser, Long> {
     @Query("SELECT u FROM AppUser u WHERE u.entryDate IS NOT NULL AND u.entryDate >= :startDate AND u.entryDate <= :endDate")
     java.util.List<AppUser> findByEntryDateBetween(@Param("startDate") java.time.LocalDate startDate, @Param("endDate") java.time.LocalDate endDate);
 
-    /** NTF-07 체크리스트 안내 변경 알림 대상: 입국일을 입력한 회원 */
-    java.util.List<AppUser> findByEntryDateIsNotNull();
+    /** NTF-07 체크리스트 안내 변경 알림 후보: 온보딩을 마친 회원. 표시 조건(거주 형태 등)을 보므로 residences 를 함께 읽는다 */
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = "residences")
+    java.util.List<AppUser> findByUserTypeIsNotNull();
 }

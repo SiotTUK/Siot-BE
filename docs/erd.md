@@ -87,7 +87,7 @@ erDiagram
     checklist_progress {
         bigint user_id PK,FK
         bigint guide_id PK,FK
-        varchar period_key PK "''=1회, YYYY-MM=세금 회차, YYYY-MM-DD=생활 변화 기준일"
+        varchar period_key PK "''=1회, YYYY-MM=세금 회차, YYYY-MM-DD=생활 변화 기준일·체류 만료일(CL-05)"
         varchar status "DONE / NOT_APPLICABLE"
         timestamptz updated_at
     }
@@ -196,6 +196,7 @@ en / zh / vi 문구와 장소·준비물·과태료 등 상세는 관리자 화�
 |---|---|
 | 생활 변화를 다시 등록하면 예전 완료 기록이 남음 | `checklist_progress.period_key` = 생활 변화 기준일(YYYY-MM-DD) → 새 기준일의 할 일은 다시 TODO |
 | 매년 돌아오는 세금(CL-10·11)이 한 번 완료하면 계속 완료 | `period_key` = 납부 회차(YYYY-MM, 납부 시작 월) |
+| 체류기간 연장(CL-05)을 한 번 완료하면 새 만료일에도 완료 (BE #49, `V2026_11_29_0900`) | `period_key` = 체류 만료일(YYYY-MM-DD) → 연장해 새 만료일을 저장하면 다시 TODO. 예전 `''` 기록은 지금 만료일 회차로 옮김 |
 | 행사·항목·문서를 지울 수 없음 (ON DELETE 없음) | 번역·구독·근거 연결·문서 하위는 CASCADE, 알림·신고·일정·답변 근거는 SET NULL |
 | 같은 알림이 두 번 생길 수 있음 | UNIQUE `notification(user_id, source_key)` |
 | 문서 버전·조각 번호 중복, 현재 버전 여러 개 | UNIQUE `(document_id, version_no)`, `(document_version_id, chunk_no)`, 부분 UNIQUE `document_version(document_id) WHERE is_current` |
@@ -205,7 +206,7 @@ en / zh / vi 문구와 장소·준비물·과태료 등 상세는 관리자 화�
 | 허용 값 제한 없음 | `role`, `guide.kind`, 언어 컬럼, `notification.email_status` CHECK |
 | 시간대 없는 시각 | 모든 `TIMESTAMP` → `TIMESTAMPTZ` (Java `OffsetDateTime`) |
 
-세금 납부 기간(CL-10 6/16~6/30·12/16~12/31, CL-11 7/16~7/31·9/16~9/30)은 체크리스트 규칙(코드)이 기준이다. `calendar_schedule` 은 주민세처럼 체크리스트 항목이 아닌 공통 일정에 쓴다.
+세금 납부 회차(CL-10 6월·12월, CL-11 7월·9월, 16일부터)는 체크리스트 규칙(코드)이 기준이다. 회차 마감일은 그달에 시작하는 같은 종류의 켜진 공통 세금 일정(`calendar_schedule`, 말일이 쉬는 날이면 다음 영업일)의 마감일을 쓰고, 공통 일정이 없으면 그달 말일이다 (BE #57, `TaxDeadlines`). 개인 달력의 자동차세·재산세 일정도 같은 마감일이다. 마감이 미뤄지면 그날까지 그 회차가 보이고, 지나야 다음 회차로 넘어간다.
 
 ## 생활수칙·안내 변경 표시 (0900)
 
@@ -225,6 +226,7 @@ en / zh / vi 문구와 장소·준비물·과태료 등 상세는 관리자 화�
 | RUL-07 납부 마감 알림 | `bill_translation.reminder` (기한이 있어야 true, CHECK). 매일 9시 D-7·D-1 에 `notification.kind = BILL_DUE`, `notification.bill_translation_id` (번역 삭제 시 SET NULL, 알림 대상 하나 CHECK 에 포함). 설정은 TAX 를 따른다 |
 | NTF-02 행사 알림 받을 시점 | `event_subscription.lead_days` (1: 24시간 전(기본) / 3 / 7: 그날 오전 9시) |
 | NTF-03·05 이메일 수신 설정 | `notification_preference.email_enabled` (기본 true). 발송 시점에 보고 꺼져 있으면 `notification.email_status = SKIPPED` |
+| NTF-05 알림 메일 중복 발송 막기 (BE #51, `V2026_11_29_0910`) | 한 건씩 짧은 트랜잭션: 보내기 전 `email_status = SENDING`, `locked_at` = 집은 시각을 커밋 → SMTP 발송(트랜잭션 밖) → `SENT`/`FAILED` 커밋. `locked_at` 이 10분 넘은 `SENDING`(발송 중 재시작·결과 커밋 실패)은 보냈는지 알 수 없어 다시 보내지 않고 `FAILED` |
 
 ## 알림 시점 선택, 행사 변경 즉시 알림, 생활수칙 FE 구조 (2026_11_26_1500 ~ 1610)
 

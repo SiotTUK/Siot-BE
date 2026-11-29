@@ -8,7 +8,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -19,6 +18,8 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -33,8 +34,13 @@ class GuideTranslationGeneratorTest {
     @Mock
     private Translator translator;
 
-    @InjectMocks
     private GuideTranslationGenerator generator;
+
+    @org.junit.jupiter.api.BeforeEach
+    void setUp() {
+        generator = new GuideTranslationGenerator(guideTranslationRepository, translator,
+                org.springframework.transaction.support.TransactionOperations.withoutTransaction());
+    }
 
     private static GuideTranslation korean() {
         return GuideTranslation.create(7L, "ko", "외국인등록", "요약", null, null, null,
@@ -108,5 +114,48 @@ class GuideTranslationGeneratorTest {
             assertThat(t.getBadge()).hasSize(100).endsWith("…");
             assertThat(t.getTitle()).hasSize(255);
         });
+    }
+
+    @Test
+    @DisplayName("커밋 뒤 번역: 지금 한국어 원문을 읽어 번역하고 저장한다 (BE #50)")
+    void regenerateLatestTranslatesCurrentKorean() {
+        GuideTranslation ko = korean();
+        given(guideTranslationRepository.findByGuideIdAndLanguage(7L, "ko")).willReturn(Optional.of(ko));
+        given(guideTranslationRepository.findByGuideIdAndLanguage(eq(7L), argThat(lang -> !"ko".equals(lang))))
+                .willReturn(Optional.empty());
+        given(translator.translateAll(anyString())).willAnswer(inv -> {
+            String text = inv.getArgument(0);
+            return Map.of("en", text + "-en", "zh", text + "-zh", "vi", text + "-vi");
+        });
+
+        generator.regenerateLatest(7L);
+
+        verify(guideTranslationRepository, times(3)).save(any(GuideTranslation.class));
+    }
+
+    @Test
+    @DisplayName("번역하는 동안 한국어 원문이 또 바뀌면 옛 원문의 번역을 저장하지 않는다 (BE #50)")
+    void regenerateLatestSkipsWhenKoreanChangedWhileTranslating() {
+        GuideTranslation before = korean();
+        GuideTranslation after = GuideTranslation.create(7L, "ko", "바뀐 제목", "요약", null, null, null,
+                List.of("여권"), null, null, null, null);
+        given(guideTranslationRepository.findByGuideIdAndLanguage(7L, "ko"))
+                .willReturn(Optional.of(before), Optional.of(after));
+        given(translator.translateAll(anyString())).willReturn(Map.of("en", "x", "zh", "x", "vi", "x"));
+
+        generator.regenerateLatest(7L);
+
+        verify(guideTranslationRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("번역이 실패해도 예외를 던지지 않고 번역본을 저장하지 않는다 (저장 응답에 영향 없음)")
+    void regenerateLatestSwallowsTranslationFailure() {
+        given(guideTranslationRepository.findByGuideIdAndLanguage(7L, "ko")).willReturn(Optional.of(korean()));
+        given(translator.translateAll(anyString())).willThrow(new AiUnavailableException("down"));
+
+        generator.regenerateLatest(7L);
+
+        verify(guideTranslationRepository, never()).save(any());
     }
 }
